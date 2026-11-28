@@ -1,10 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { Product } from '../types/models';
-import { fetchAndCacheProducts, getCachedProducts } from '../services/productApi';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { DbStatus, Product } from '../types/models';
+import { fetchDbStatus, fetchProducts } from '../services/api';
 
 interface ProductContextValue {
   products: Product[];
   isLoading: boolean;
+  error: string | null;
+  dbStatus: DbStatus | null;
   refreshProducts: () => Promise<void>;
   getProductById: (id: number) => Product | undefined;
 }
@@ -12,14 +21,25 @@ interface ProductContextValue {
 const ProductContext = createContext<ProductContextValue | undefined>(undefined);
 
 export function ProductProvider({ children }: { children: ReactNode }) {
-  const [products, setProducts] = useState<Product[]>(() => getCachedProducts());
+  const [products, setProducts] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [dbStatus, setDbStatus] = useState<DbStatus | null>(null);
 
   const refreshProducts = useCallback(async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      const fetched = await fetchAndCacheProducts();
-      setProducts(fetched);
+      const [productsResult, statusResult] = await Promise.all([
+        fetchProducts(),
+        fetchDbStatus().catch(() => null),
+      ]);
+      setProducts(productsResult.products);
+      if (statusResult) {
+        setDbStatus(statusResult);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de charger les produits Supabase');
     } finally {
       setIsLoading(false);
     }
@@ -35,7 +55,9 @@ export function ProductProvider({ children }: { children: ReactNode }) {
   );
 
   return (
-    <ProductContext.Provider value={{ products, isLoading, refreshProducts, getProductById }}>
+    <ProductContext.Provider
+      value={{ products, isLoading, error, dbStatus, refreshProducts, getProductById }}
+    >
       {children}
     </ProductContext.Provider>
   );

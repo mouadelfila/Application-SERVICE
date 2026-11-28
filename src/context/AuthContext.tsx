@@ -1,28 +1,61 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
-import type { User } from '../types/models';
 import {
-  getActiveSessionUser,
-  loginUser,
-  logoutUser,
-  registerUser,
-} from '../services/authStorage';
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { AdminConfigStatus, AuthUser } from '../types/models';
+import {
+  fetchAdminStatus,
+  loginAdmin,
+  loginWithCredentials,
+  registerWithCredentials,
+  setupAdminPasscode,
+} from '../services/api';
 
 interface AuthContextValue {
-  user: User | null;
-  login: (email: string, password: string) => { ok: boolean; error?: string };
-  register: (fullName: string, email: string, password: string) => { ok: boolean; error?: string };
+  user: AuthUser | null;
+  token: string | null;
+  adminStatus: AdminConfigStatus | null;
+  refreshAdminStatus: () => Promise<void>;
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  register: (
+    fullName: string,
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  signInAsAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  claimAdminPassword: (password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => getActiveSessionUser());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [adminStatus, setAdminStatus] = useState<AdminConfigStatus | null>(null);
 
-  const login = useCallback((email: string, password: string) => {
+  const refreshAdminStatus = useCallback(async () => {
     try {
-      const loggedInUser = loginUser(email, password);
-      setUser(loggedInUser);
+      const status = await fetchAdminStatus();
+      setAdminStatus(status);
+    } catch {
+      // Ignore transient probe errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAdminStatus();
+  }, [refreshAdminStatus]);
+
+  const login = useCallback(async (email: string, password: string) => {
+    try {
+      const result = await loginWithCredentials(email, password);
+      setToken(result.token);
+      setUser(result.user);
       return { ok: true };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Email ou mot de passe incorrect';
@@ -30,10 +63,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback((fullName: string, email: string, password: string) => {
+  const register = useCallback(async (fullName: string, email: string, password: string) => {
     try {
-      const createdUser = registerUser(fullName, email, password);
-      setUser(createdUser);
+      const result = await registerWithCredentials(fullName, email, password);
+      setToken(result.token);
+      setUser(result.user);
       return { ok: true };
     } catch (err) {
       const message =
@@ -42,13 +76,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const signInAsAdmin = useCallback(async (password: string) => {
+    try {
+      const result = await loginAdmin(password);
+      setToken(result.token);
+      setUser(result.user);
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Mot de passe administrateur incorrect.';
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  const claimAdminPassword = useCallback(
+    async (password: string) => {
+      try {
+        const result = await setupAdminPasscode(password);
+        setToken(result.token);
+        setUser(result.user);
+        await refreshAdminStatus();
+        return { ok: true };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Impossible de configurer le mot de passe.';
+        return { ok: false, error: message };
+      }
+    },
+    [refreshAdminStatus],
+  );
+
   const logout = useCallback(() => {
-    logoutUser();
+    setToken(null);
     setUser(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        adminStatus,
+        refreshAdminStatus,
+        login,
+        register,
+        signInAsAdmin,
+        claimAdminPassword,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

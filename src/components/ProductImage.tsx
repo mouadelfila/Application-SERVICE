@@ -7,17 +7,46 @@ interface ProductImageProps {
   className?: string;
 }
 
+function isPlaceholderExampleUrl(url: string): boolean {
+  if (!url) return true;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname === 'example.com' ||
+      parsed.hostname.endsWith('.example.com') ||
+      parsed.hostname === 'example.org' ||
+      parsed.hostname.endsWith('.example.org')
+    );
+  } catch {
+    return !url.startsWith('/');
+  }
+}
+
 export function ProductImage({ src, alt, className = '' }: ProductImageProps) {
   const [hasError, setHasError] = useState(false);
 
-  if (hasError || !src) {
+  const shouldShowFallback = hasError || !src || isPlaceholderExampleUrl(src);
+
+  if (shouldShowFallback) {
+    const initials = alt
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? '')
+      .join('');
+
     return (
       <div
-        className={`flex flex-col items-center justify-center bg-neutral-100 text-neutral-400 ${className}`}
+        className={`flex flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-neutral-100 to-neutral-200/80 px-3 text-center text-neutral-500 ${className}`}
         role="img"
         aria-label={alt}
       >
-        <Package className="h-7 w-7 stroke-[1.5]" />
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/80 text-xs font-bold tracking-wide text-neutral-700 shadow-xs">
+          {initials || <Package className="h-5 w-5 stroke-[1.5]" />}
+        </div>
+        <span className="line-clamp-1 max-w-full text-[11px] font-medium text-neutral-500">
+          {alt}
+        </span>
       </div>
     );
   }

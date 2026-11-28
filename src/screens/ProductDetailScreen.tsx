@@ -19,16 +19,16 @@ export function ProductDetailScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-white">
+    <div className="min-h-screen bg-neutral-50">
       <ServiceTopBar
         canNavigateBack={true}
         onBackClick={() => navigate('/products')}
         onLogoutClick={handleLogout}
       />
 
-      <main className="mx-auto max-w-3xl pb-8">
+      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
         {!product ? (
-          <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-6 text-center">
+          <div className="flex min-h-[55vh] flex-col items-center justify-center gap-4 rounded-xl border border-neutral-200 bg-white p-8 text-center">
             {isLoading ? (
               <div
                 className="h-10 w-10 animate-spin rounded-full border-4 border-neutral-200 border-t-[#C2272C]"
@@ -49,8 +49,8 @@ export function ProductDetailScreen() {
             )}
           </div>
         ) : (
-          <div>
-            <div className="h-[300px] w-full overflow-hidden bg-neutral-100">
+          <div className="grid grid-cols-1 gap-8 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm md:grid-cols-2 md:p-8">
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100">
               <ProductImage
                 src={product.imageUrl}
                 alt={product.name}
@@ -58,25 +58,29 @@ export function ProductDetailScreen() {
               />
             </div>
 
-            <div className="p-4 md:p-6">
-              <div className="flex items-center justify-between gap-4">
-                <h1 className="text-2xl font-bold text-black">{product.name}</h1>
-                <span className="shrink-0 whitespace-nowrap text-2xl font-bold tabular-nums text-[#C2272C]">
-                  {product.price} $
-                </span>
+            <div className="flex flex-col justify-between">
+              <div>
+                <div className="flex items-start justify-between gap-4">
+                  <h1 className="text-2xl font-bold text-black sm:text-3xl">{product.name}</h1>
+                  <span className="shrink-0 whitespace-nowrap text-2xl font-bold tabular-nums text-[#C2272C]">
+                    {product.price.toFixed(2)} $
+                  </span>
+                </div>
+
+                <p className="mt-4 text-sm leading-relaxed text-neutral-600 sm:text-base">
+                  {product.description}
+                </p>
               </div>
 
-              <p className="mt-2 text-sm leading-relaxed text-neutral-600 md:text-base">
-                {product.description}
-              </p>
-
-              <button
-                type="button"
-                onClick={() => navigate(`/order/${product.id}`)}
-                className="mt-8 w-full cursor-pointer rounded-lg bg-[#C2272C] py-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#a62024] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C2272C]"
-              >
-                Ajouter au panier
-              </button>
+              <div className="mt-8 border-t border-neutral-100 pt-6">
+                <button
+                  type="button"
+                  onClick={() => navigate(`/order/${product.id}`)}
+                  className="h-12 w-full cursor-pointer rounded-lg bg-[#C2272C] text-sm font-semibold text-white transition-colors hover:bg-[#a62024] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C2272C]"
+                >
+                  Ajouter au panier
+                </button>
+              </div>
             </div>
           </div>
         )}
