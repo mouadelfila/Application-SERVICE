@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Log In - ApplicationService{% endblock %}
+
+{% block content %}
+<main class="flex min-h-screen w-full flex-col items-center justify-center bg-neutral-50 px-4 py-10">
+  <div class="flex w-full max-w-md flex-col items-center rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8">
+    <img src="{% static 'assets/app_logo.png' %}" alt="Logo de Service" class="h-24 w-24 object-contain" />
+
+    <div class="mt-6 text-center">
+      <h1 class="text-2xl font-bold tracking-tight text-black">WELCOME BACK</h1>
+      <p class="mt-1 text-sm text-neutral-600">Log in to complete your journey</p>
+    </div>
+
+    {% if error_text %}
+      <div role="alert" class="mt-5 w-full rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+        {{ error_text }}
+      </div>
+    {% endif %}
+
+    <form method="post" class="mt-6 w-full space-y-4">
+      {% csrf_token %}
+      <div>
+        <label for="login-email" class="mb-1.5 block text-sm font-medium text-neutral-700">Email</label>
+        <input
+          id="login-email"
+          name="email"
+          type="email"
+          required
+          value="{{ form.email.value|default:'' }}"
+          placeholder="email@domain.com"
+          autocomplete="username"
+          class="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+        />
+      </div>
+
+      <div>
+        <label for="login-password" class="mb-1.5 block text-sm font-medium text-neutral-700">Mot de passe</label>
+        <div class="relative">
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            required
+            placeholder="••••••••"
+            autocomplete="current-password"
+            class="h-12 w-full rounded-lg border border-neutral-300 bg-white pr-11 pl-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+          />
+          <button
+            type="button"
+            onclick="const p=document.getElementById('login-password');p.type=p.type==='password'?'text':'password';"
+            aria-label="Afficher ou masquer le mot de passe"
+            class="absolute top-1/2 right-2 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-xs text-neutral-500 hover:text-neutral-800"
+          >
+            Voir
+          </button>
+        </div>
+      </div>
+
+      <div class="pt-2">
+        <button
+          type="submit"
+          class="h-12 w-full cursor-pointer rounded-full bg-[#C2272C] text-sm font-semibold tracking-wide text-white transition-colors hover:bg-[#a62024]"
+        >
+          LOG IN
+        </button>
+      </div>
+    </form>
+
+    <div class="mt-6 flex w-full flex-col items-center gap-1 border-t border-neutral-100 pt-5 text-center">
+      <p class="text-sm text-neutral-600">you're new?</p>
+      <a href="{% url 'signup' %}" class="px-3 py-1.5 text-sm font-semibold text-[#C2272C] hover:underline">
+        create your account
+      </a>
+    </div>
+  </div>
+</main>
+{% endblock %}

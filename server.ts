@@ -9,6 +9,7 @@ const SUPABASE_URL = (
   process.env.SUPABASE_URL || 'https://nffuabmqclkzypcuzrdf.supabase.co/rest/v1'
 ).replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_KEY || '';
+const USE_FALLBACK = !SUPABASE_KEY;
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 interface ProductRecord {
@@ -135,6 +136,111 @@ function verifyToken(token: string): TokenPayload | null {
 
 let claimedAdminPasswordHash: string | null = null;
 
+interface FallbackUserRecord {
+  id: number;
+  email: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  phone: string;
+  passwordHash: string;
+  isAdmin: boolean;
+  createdAt: string;
+}
+
+interface FallbackOrderRecord {
+  id: number;
+  productId: number;
+  productName: string;
+  unitPrice: number;
+  quantity: number;
+  totalPrice: number;
+  customerName: string;
+  address: string;
+  phone: string;
+  status: OrderStatus;
+  userEmail: string;
+  createdAt: string;
+}
+
+let nextFallbackUserId = 2;
+let nextFallbackProductId = 6;
+let nextFallbackOrderId = 2;
+
+const fallbackUsers: FallbackUserRecord[] = [
+  {
+    id: 1,
+    email: 'client@exemple.com',
+    firstName: 'Camille',
+    lastName: 'Laurent',
+    fullName: 'Camille Laurent',
+    phone: '+33 6 12 34 56 78',
+    passwordHash: hashPassword('client123'),
+    isAdmin: false,
+    createdAt: nowPgTimestamp(),
+  },
+];
+
+const fallbackProducts: ProductRecord[] = [
+  {
+    id: 1,
+    name: 'Casque Audio Studio',
+    price: 79.99,
+    description: 'Son haute fidélité',
+    imageUrl: '/assets/aistudio/image_58bc32d1.png',
+    sku: 'SKU-1001',
+  },
+  {
+    id: 2,
+    name: 'Montre Connectée Sport',
+    price: 129.0,
+    description: 'Suivi santé et GPS',
+    imageUrl: '/assets/aistudio/image_63cd81d0.png',
+    sku: 'SKU-1002',
+  },
+  {
+    id: 3,
+    name: 'Enceinte Bluetooth Compacte',
+    price: 49.5,
+    description: 'Autonomie 12 heures',
+    imageUrl: '/assets/aistudio/image_84a41fea.png',
+    sku: 'SKU-1003',
+  },
+  {
+    id: 4,
+    name: 'Clavier Mécanique Pro',
+    price: 109.0,
+    description: 'Switches tactiles',
+    imageUrl: '/assets/aistudio/image_9193849c.png',
+    sku: 'SKU-1004',
+  },
+  {
+    id: 5,
+    name: 'Sac à Dos Urbain',
+    price: 64.0,
+    description: 'Compartiment PC 16"',
+    imageUrl: '/assets/aistudio/image_a666bb54.png',
+    sku: 'SKU-1005',
+  },
+];
+
+const fallbackOrders: FallbackOrderRecord[] = [
+  {
+    id: 1,
+    productId: 1,
+    productName: 'Casque Audio Studio',
+    unitPrice: 79.99,
+    quantity: 1,
+    totalPrice: 79.99,
+    customerName: 'Camille Laurent',
+    address: '12 Rue de la République, Lyon',
+    phone: '+33 6 12 34 56 78',
+    status: 'Pending',
+    userEmail: 'client@exemple.com',
+    createdAt: nowPgTimestamp(),
+  },
+];
+
 async function supabaseRequest<T>(
   tablePath: string,
   options: RequestInit = {},
@@ -211,6 +317,7 @@ async function insertWithAutoId<T>(
 }
 
 function isSafeImageUrl(url: string): boolean {
+  if (url.startsWith('/')) return true;
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
@@ -220,6 +327,7 @@ function isSafeImageUrl(url: string): boolean {
 }
 
 async function hasUsersIsAdminColumn(): Promise<boolean> {
+  if (USE_FALLBACK) return true;
   const probe = await supabaseRequest<Array<{ is_admin?: boolean }>>('users?select=is_admin&limit=1');
   return probe.ok;
 }
@@ -244,12 +352,20 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): vo
         return;
       }
       if (req.auth.email !== 'admin' && (await hasUsersIsAdminColumn())) {
-        const check = await supabaseRequest<Array<{ is_admin: boolean }>>(
-          `users?select=is_admin&email=eq.${encodeURIComponent(req.auth.email)}&limit=1`,
-        );
-        if (!check.ok || !check.data[0]?.is_admin) {
-          res.status(403).json({ error: 'Accès administrateur révoqué ou non autorisé.' });
-          return;
+        if (USE_FALLBACK) {
+          const found = fallbackUsers.find((u) => u.email === req.auth?.email);
+          if (!found?.isAdmin) {
+            res.status(403).json({ error: 'Accès administrateur révoqué ou non autorisé.' });
+            return;
+          }
+        } else {
+          const check = await supabaseRequest<Array<{ is_admin: boolean }>>(
+            `users?select=is_admin&email=eq.${encodeURIComponent(req.auth.email)}&limit=1`,
+          );
+          if (!check.ok || !check.data[0]?.is_admin) {
+            res.status(403).json({ error: 'Accès administrateur révoqué ou non autorisé.' });
+            return;
+          }
         }
       }
       next();
@@ -278,15 +394,17 @@ async function createApp() {
   app.use(cors({ origin: allowedOrigins }));
   app.use(express.json());
 
-  // Database connection status (cloud-only Supabase)
+  // Database connection status (cloud Supabase or in-memory fallback)
   app.get('/api/db-status', async (_req: Request, res: Response) => {
-    if (!SUPABASE_KEY) {
+    if (USE_FALLBACK) {
       res.json({
-        mode: 'supabase',
+        mode: 'sample-fallback',
         supabaseUrl: SUPABASE_URL,
-        connected: false,
+        connected: true,
         schemaReachable: false,
-        reason: 'SUPABASE_KEY manquante — configurez SUPABASE_KEY dans les secrets.',
+        tableCount: 0,
+        hasIsAdminColumn: true,
+        reason: 'Mode démo en mémoire actif (SUPABASE_KEY non configurée).',
       });
       return;
     }
@@ -334,7 +452,9 @@ async function createApp() {
     const hasEnv = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length > 0);
     const hasIsAdminColumn = await hasUsersIsAdminColumn();
     let hasDbAdmin = false;
-    if (hasIsAdminColumn) {
+    if (USE_FALLBACK) {
+      hasDbAdmin = fallbackUsers.some((u) => u.isAdmin);
+    } else if (hasIsAdminColumn) {
       const dbAdmin = await supabaseRequest<Array<{ id: number }>>(
         'users?select=id&is_admin=eq.true&limit=1',
       );
@@ -368,7 +488,14 @@ async function createApp() {
 
     const hasEnv = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length > 0);
     const hasIsAdminColumn = await hasUsersIsAdminColumn();
-    if (hasIsAdminColumn) {
+    if (USE_FALLBACK) {
+      if (fallbackUsers.some((u) => u.isAdmin)) {
+        res.status(409).json({
+          error: 'Un administrateur existe déjà en base (is_admin = true). Connectez-vous avec ce compte.',
+        });
+        return;
+      }
+    } else if (hasIsAdminColumn) {
       const dbAdmin = await supabaseRequest<Array<{ id: number }>>(
         'users?select=id&is_admin=eq.true&limit=1',
       );
@@ -457,6 +584,41 @@ async function createApp() {
       return;
     }
 
+    if (USE_FALLBACK) {
+      if (fallbackUsers.some((u) => u.email === email)) {
+        res.status(409).json({ error: 'Erreur: Cet email existe peut-être déjà.' });
+        return;
+      }
+      const passwordHash = hashPassword(password);
+      const timestamp = nowPgTimestamp();
+      const fullName = `${firstName} ${lastName}`.trim();
+      const newUser: FallbackUserRecord = {
+        id: nextFallbackUserId++,
+        email,
+        firstName,
+        lastName,
+        fullName,
+        phone,
+        passwordHash,
+        isAdmin: false,
+        createdAt: timestamp,
+      };
+      fallbackUsers.unshift(newUser);
+      const userPayload = {
+        id: newUser.id,
+        email,
+        firstName,
+        lastName,
+        fullName,
+        phone,
+        isAdmin: false,
+        role: 'user' as const,
+      };
+      const token = signToken(userPayload);
+      res.status(201).json({ token, user: userPayload });
+      return;
+    }
+
     const existing = await supabaseRequest<Array<{ id: number }>>(
       `users?select=id&email=eq.${encodeURIComponent(email)}&limit=1`,
     );
@@ -540,6 +702,28 @@ async function createApp() {
       return;
     }
 
+    if (USE_FALLBACK) {
+      const row = fallbackUsers.find((u) => u.email === email);
+      if (!row || !verifyPassword(password, row.passwordHash)) {
+        res.status(401).json({ error: 'Email ou mot de passe incorrect' });
+        return;
+      }
+      const role: 'user' | 'admin' = row.isAdmin ? 'admin' : 'user';
+      const userPayload = {
+        id: row.id,
+        email: row.email,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        fullName: row.fullName,
+        phone: row.phone || undefined,
+        isAdmin: row.isAdmin,
+        role,
+      };
+      const token = signToken(userPayload);
+      res.json({ token, user: userPayload });
+      return;
+    }
+
     const hasIsAdminColumn = await hasUsersIsAdminColumn();
     const selectCols = hasIsAdminColumn
       ? 'id,email,first_name,last_name,phone,password_hash,is_admin'
@@ -587,6 +771,23 @@ async function createApp() {
 
   app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res: Response) => {
     const auth = req.auth!;
+    if (USE_FALLBACK) {
+      if (auth.email !== 'admin') {
+        const found = fallbackUsers.find((u) => u.email === auth.email);
+        if (found) {
+          res.json({
+            user: {
+              ...auth,
+              isAdmin: found.isAdmin,
+              role: found.isAdmin ? 'admin' : 'user',
+            },
+          });
+          return;
+        }
+      }
+      res.json({ user: auth });
+      return;
+    }
     if (auth.email !== 'admin' && (await hasUsersIsAdminColumn())) {
       const sb = await supabaseRequest<Array<{ is_admin: boolean }>>(
         `users?select=is_admin&email=eq.${encodeURIComponent(auth.email)}&limit=1`,
@@ -606,8 +807,14 @@ async function createApp() {
     res.json({ user: auth });
   });
 
-  // Cloud-only Products CRUD (Supabase public.products + public.product_images)
+  // Products CRUD (Supabase or in-memory fallback)
   app.get('/api/products', async (_req: Request, res: Response) => {
+    if (USE_FALLBACK) {
+      const sorted = [...fallbackProducts].sort((a, b) => a.price - b.price);
+      res.json({ products: sorted, source: 'sample-fallback' });
+      return;
+    }
+
     const sb = await supabaseRequest<
       Array<{
         id: number;
@@ -667,6 +874,20 @@ async function createApp() {
       res.status(400).json({
         error: 'URL d’image trop longue (maximum 38 caractères dans Supabase product_images.url).',
       });
+      return;
+    }
+
+    if (USE_FALLBACK) {
+      const created: ProductRecord = {
+        id: nextFallbackProductId++,
+        name,
+        price: Number(price.toFixed(2)),
+        description: (description || 'Nouveau produit').slice(0, 25),
+        imageUrl,
+        sku: `SKU-${Date.now().toString(36).slice(-4).toUpperCase()}`,
+      };
+      fallbackProducts.push(created);
+      res.status(201).json({ product: created, source: 'sample-fallback' });
       return;
     }
 
@@ -765,6 +986,23 @@ async function createApp() {
       updates.imageUrl = trimmedImg;
     }
 
+    if (USE_FALLBACK) {
+      const idx = fallbackProducts.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Produit introuvable' });
+        return;
+      }
+      fallbackProducts[idx] = {
+        ...fallbackProducts[idx],
+        ...(updates.name !== undefined ? { name: updates.name } : {}),
+        ...(updates.price !== undefined ? { price: updates.price } : {}),
+        ...(updates.description !== undefined ? { description: updates.description } : {}),
+        ...(updates.imageUrl !== undefined ? { imageUrl: updates.imageUrl } : {}),
+      };
+      res.json({ product: fallbackProducts[idx], source: 'sample-fallback' });
+      return;
+    }
+
     const sb = await supabaseRequest<
       Array<{ id: number; name: string; price: number; description: string }>
     >(`products?id=eq.${id}`, {
@@ -821,6 +1059,17 @@ async function createApp() {
       return;
     }
 
+    if (USE_FALLBACK) {
+      const idx = fallbackProducts.findIndex((p) => p.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Produit introuvable.' });
+        return;
+      }
+      fallbackProducts.splice(idx, 1);
+      res.json({ deletedId: id, source: 'sample-fallback' });
+      return;
+    }
+
     const sb = await supabaseRequest<unknown[]>(`products?id=eq.${id}`, {
       method: 'DELETE',
     });
@@ -846,8 +1095,12 @@ async function createApp() {
     });
   });
 
-  // Cloud-only Orders routes (Supabase public.orders + order_items + order_statuses + users + addresses)
+  // Orders routes (Supabase or in-memory fallback)
   app.get('/api/orders', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    if (USE_FALLBACK) {
+      res.json({ orders: fallbackOrders, source: 'sample-fallback' });
+      return;
+    }
     const sb = await supabaseRequest<
       Array<{
         id: number;
@@ -918,6 +1171,34 @@ async function createApp() {
       !address
     ) {
       res.status(400).json({ error: 'Remplissez les champs' });
+      return;
+    }
+
+    if (USE_FALLBACK) {
+      const product = fallbackProducts.find((p) => p.id === productId);
+      if (!product) {
+        res.status(404).json({ error: 'Produit introuvable.' });
+        return;
+      }
+      const unitPrice = Number(product.price);
+      const totalPrice = Number((unitPrice * quantity).toFixed(2));
+      const createdAt = nowPgTimestamp();
+      const order: FallbackOrderRecord = {
+        id: nextFallbackOrderId++,
+        productId: product.id,
+        productName: product.name,
+        unitPrice,
+        quantity,
+        totalPrice,
+        customerName,
+        address,
+        phone,
+        status: 'Pending',
+        userEmail: req.auth?.email || '',
+        createdAt,
+      };
+      fallbackOrders.unshift(order);
+      res.status(201).json({ order, source: 'sample-fallback' });
       return;
     }
 
@@ -1048,6 +1329,17 @@ async function createApp() {
       return;
     }
 
+    if (USE_FALLBACK) {
+      const order = fallbackOrders.find((o) => o.id === id);
+      if (!order) {
+        res.status(404).json({ error: 'Commande introuvable.' });
+        return;
+      }
+      order.status = status;
+      res.json({ order: { id, status }, source: 'sample-fallback' });
+      return;
+    }
+
     const sbStatusName = UI_STATUS_TO_SUPABASE[status];
     const statusesRes = await supabaseRequest<Array<{ id: number; status_name: string }>>(
       `order_statuses?status_name=eq.${encodeURIComponent(sbStatusName)}&limit=1`,
@@ -1073,8 +1365,26 @@ async function createApp() {
     res.json({ order: { id, status }, source: 'supabase' });
   });
 
-  // Cloud-only Users directory (Supabase public.users, never exposing password_hash)
+  // Users directory (Supabase or in-memory fallback, never exposing password_hash)
   app.get('/api/users', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    if (USE_FALLBACK) {
+      res.json({
+        users: fallbackUsers.map((u) => ({
+          id: u.id,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
+          fullName: u.fullName,
+          phone: u.phone || undefined,
+          isAdmin: u.isAdmin,
+          role: (u.isAdmin ? 'admin' : 'user') as 'user' | 'admin',
+          createdAt: u.createdAt,
+        })),
+        hasIsAdminColumn: true,
+        source: 'sample-fallback',
+      });
+      return;
+    }
     const hasIsAdminColumn = await hasUsersIsAdminColumn();
     const selectCols = hasIsAdminColumn
       ? 'id,email,first_name,last_name,phone,is_admin,created_at'
@@ -1122,6 +1432,23 @@ async function createApp() {
     const isAdmin = req.body?.isAdmin;
     if (!Number.isInteger(id) || id <= 0 || typeof isAdmin !== 'boolean') {
       res.status(400).json({ error: 'ID utilisateur ou statut isAdmin invalide.' });
+      return;
+    }
+
+    if (USE_FALLBACK) {
+      const target = fallbackUsers.find((u) => u.id === id);
+      if (!target) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+      if (!isAdmin && target.email === req.auth?.email) {
+        res.status(400).json({
+          error: 'Vous ne pouvez pas retirer vos propres droits administrateur.',
+        });
+        return;
+      }
+      target.isAdmin = isAdmin;
+      res.json({ id, isAdmin });
       return;
     }
 

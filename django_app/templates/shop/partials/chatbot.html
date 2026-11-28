@@ -1,0 +1,71 @@
+<div class="fixed right-5 bottom-5 z-50 flex flex-col items-end gap-3">
+  <section
+    id="chatbot-panel"
+    aria-label="Chatbot Assistant"
+    class="hidden w-80 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl"
+  >
+    <div class="flex items-center justify-between bg-[#C2272C] px-4 py-3 text-white">
+      <div class="flex items-center gap-2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+        </svg>
+        <h2 class="text-sm font-semibold">Assistant Service</h2>
+      </div>
+      <button
+        type="button"
+        id="chatbot-close"
+        aria-label="Fermer le chatbot"
+        class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
+      >
+        &times;
+      </button>
+    </div>
+    <div class="space-y-3 p-4 text-sm text-neutral-700">
+      <div class="rounded-xl bg-neutral-100 p-3 text-neutral-800">
+        Bonjour. L'assistant conversationnel sera déployé prochainement sur cette interface.
+      </div>
+      <p class="text-xs text-neutral-500">En attente de connexion au service de messagerie.</p>
+    </div>
+    <div class="flex items-center gap-2 border-t border-neutral-200 bg-neutral-50 p-3">
+      <input
+        type="text"
+        disabled
+        placeholder="Bientôt disponible..."
+        aria-label="Message du chatbot"
+        class="h-10 flex-1 rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-400 outline-none disabled:cursor-not-allowed"
+      />
+      <button
+        type="button"
+        disabled
+        aria-label="Envoyer"
+        class="flex h-10 w-10 items-center justify-center rounded-lg bg-neutral-200 text-neutral-400 disabled:cursor-not-allowed"
+      >
+        &rarr;
+      </button>
+    </div>
+  </section>
+
+  <button
+    type="button"
+    id="chatbot-toggle"
+    aria-label="Ouvrir le chatbot"
+    class="flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#C2272C] text-white shadow-lg transition-transform duration-150 hover:scale-105 hover:bg-[#a62024]"
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+    </svg>
+  </button>
+</div>
+<script>
+  (function () {
+    const panel = document.getElementById("chatbot-panel");
+    const toggle = document.getElementById("chatbot-toggle");
+    const closeBtn = document.getElementById("chatbot-close");
+    if (toggle && panel) {
+      toggle.addEventListener("click", () => panel.classList.toggle("hidden"));
+    }
+    if (closeBtn && panel) {
+      closeBtn.addEventListener("click", () => panel.classList.add("hidden"));
+    }
+  })();
+</script>

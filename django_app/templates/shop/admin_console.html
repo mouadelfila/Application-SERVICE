@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+
+{% block title %}Console Administrateur - ApplicationService{% endblock %}
+
+{% block content %}
+<div class="min-h-screen bg-neutral-50">
+  {% include "shop/partials/topbar.html" %}
+
+  <main class="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-black">Console Administrateur</h1>
+        <p class="mt-1 text-xs text-neutral-600">Base SQLite locale Django active (db.sqlite3)</p>
+      </div>
+
+      <button
+        type="button"
+        id="open-new-product"
+        class="flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg bg-[#C2272C] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#a62024]"
+      >
+        + Ajouter un produit
+      </button>
+    </div>
+
+    <section aria-label="Indicateurs clés" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="rounded-xl border border-neutral-200 bg-white p-4">
+        <p class="text-xs font-medium text-neutral-500">Produits</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-black">{{ total_products_count }}</p>
+      </div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4">
+        <p class="text-xs font-medium text-neutral-500">Commandes</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-black">{{ all_orders_count }}</p>
+      </div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4">
+        <p class="text-xs font-medium text-neutral-500">Revenu total</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-[#15803D]">{{ total_revenue|floatformat:2 }} $</p>
+      </div>
+      <div class="rounded-xl border border-neutral-200 bg-white p-4">
+        <p class="text-xs font-medium text-neutral-500">Utilisateurs</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-black">{{ users|length }}</p>
+      </div>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 pb-3">
+      <div class="flex items-center gap-1 rounded-lg bg-neutral-200/70 p-1">
+        <a
+          href="?tab=products"
+          class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-semibold {% if active_tab == 'products' %}bg-white text-black shadow-sm{% else %}text-neutral-600 hover:text-black{% endif %}"
+        >
+          Produits ({{ total_products_count }})
+        </a>
+        <a
+          href="?tab=orders"
+          class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-semibold {% if active_tab == 'orders' %}bg-white text-black shadow-sm{% else %}text-neutral-600 hover:text-black{% endif %}"
+        >
+          Commandes ({{ all_orders_count }})
+        </a>
+        <a
+          href="?tab=users"
+          class="whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-semibold {% if active_tab == 'users' %}bg-white text-black shadow-sm{% else %}text-neutral-600 hover:text-black{% endif %}"
+        >
+          Utilisateurs ({{ users|length }})
+        </a>
+      </div>
+
+      {% if active_tab == "products" %}
+        <form method="get" class="w-full sm:w-64">
+          <input type="hidden" name="tab" value="products" />
+          <input
+            type="search"
+            name="pq"
+            value="{{ product_query }}"
+            placeholder="Filtrer les produits..."
+            class="h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm text-black outline-none focus:border-[#C2272C]"
+          />
+        </form>
+      {% elif active_tab == "orders" %}
+        <div class="flex flex-wrap items-center gap-1 rounded-lg bg-neutral-200/70 p-1">
+          <a
+            href="?tab=orders&status=All"
+            class="whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium {% if status_filter == 'All' %}bg-white text-black shadow-sm{% else %}text-neutral-600 hover:text-black{% endif %}"
+          >
+            Toutes
+          </a>
+          {% for st in order_statuses %}
+            <a
+              href="?tab=orders&status={{ st }}"
+              class="whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium {% if status_filter == st %}bg-white text-black shadow-sm{% else %}text-neutral-600 hover:text-black{% endif %}"
+            >
+              {{ st }}
+            </a>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </div>
+
+    {% if active_tab == "products" %}
+      <div class="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+        {% if not products %}
+          <div class="p-8 text-center text-sm text-neutral-600">Aucun produit trouvé.</div>
+        {% else %}
+          <table class="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr class="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                <th class="px-4 py-3">ID</th>
+                <th class="px-4 py-3">Produit</th>
+                <th class="px-4 py-3 text-right">Prix</th>
+                <th class="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-neutral-100">
+              {% for product in products %}
+                <tr class="hover:bg-neutral-50/70">
+                  <td class="px-4 py-3 font-mono text-xs tabular-nums text-neutral-500">#{{ product.pk }}</td>
+                  <td class="px-4 py-3">
+                    <div class="flex items-center gap-3">
+                      <img src="{{ product.resolved_image_url }}" alt="{{ product.name }}" class="h-10 w-10 shrink-0 rounded-md object-cover" />
+                      <div class="min-w-0">
+                        <p class="truncate font-semibold text-black">{{ product.name }}</p>
+                        <p class="max-w-md truncate text-xs text-neutral-500">{{ product.description }}</p>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-black">
+                    {{ product.price|floatformat:2 }} $
+                  </td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right">
+                    <div class="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        class="edit-product-btn cursor-pointer rounded-md border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                        data-id="{{ product.pk }}"
+                        data-name="{{ product.name }}"
+                        data-price="{{ product.price|stringformat:'.2f' }}"
+                        data-description="{{ product.description }}"
+                        data-image="{{ product.image_url }}"
+                      >
+                        Modifier
+                      </button>
+                      <form method="post" action="{% url 'admin_product_delete' product.pk %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit" class="cursor-pointer rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-[#C2272C] hover:bg-red-50">
+                          Supprimer
+                        </button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+      </div>
+    {% elif active_tab == "orders" %}
+      <div class="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+        {% if not orders %}
+          <div class="p-8 text-center text-sm text-neutral-600">Aucune commande dans cette catégorie.</div>
+        {% else %}
+          <table class="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr class="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                <th class="px-4 py-3">Commande</th>
+                <th class="px-4 py-3">Client</th>
+                <th class="px-4 py-3">Produit</th>
+                <th class="px-4 py-3 text-right">Qté</th>
+                <th class="px-4 py-3 text-right">Total</th>
+                <th class="px-4 py-3">Statut</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-neutral-100">
+              {% for order in orders %}
+                <tr class="hover:bg-neutral-50/70">
+                  <td class="px-4 py-3 font-mono text-xs tabular-nums text-neutral-600">#{{ order.pk }}</td>
+                  <td class="px-4 py-3">
+                    <p class="font-semibold text-black">{{ order.customer_name }}</p>
+                    <p class="text-xs text-neutral-500">{{ order.address }}{% if order.phone %} · {{ order.phone }}{% endif %}</p>
+                  </td>
+                  <td class="px-4 py-3 text-neutral-800">{{ order.product_name }}</td>
+                  <td class="px-4 py-3 text-right tabular-nums text-neutral-700">{{ order.quantity }}</td>
+                  <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-black">{{ order.total_price|floatformat:2 }} $</td>
+                  <td class="px-4 py-3">
+                    <form method="post" action="{% url 'admin_order_status' order.pk %}">
+                      {% csrf_token %}
+                      <select
+                        name="status"
+                        onchange="this.form.submit()"
+                        class="h-9 cursor-pointer rounded-md border border-neutral-300 bg-white px-2 text-xs font-medium text-black outline-none focus:border-[#C2272C]"
+                      >
+                        {% for st in order_statuses %}
+                          <option value="{{ st }}" {% if order.status == st %}selected{% endif %}>{{ st }}</option>
+                        {% endfor %}
+                      </select>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+      </div>
+    {% else %}
+      <div class="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+        {% if not users %}
+          <div class="p-8 text-center text-sm text-neutral-600">Aucun utilisateur enregistré.</div>
+        {% else %}
+          <table class="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr class="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                <th class="px-4 py-3">Prénom & Nom</th>
+                <th class="px-4 py-3">Email</th>
+                <th class="px-4 py-3">Téléphone</th>
+                <th class="px-4 py-3">Rôle</th>
+                <th class="px-4 py-3 text-right">Inscription</th>
+                <th class="px-4 py-3 text-right">Droits</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-neutral-100">
+              {% for u in users %}
+                <tr class="hover:bg-neutral-50/70">
+                  <td class="px-4 py-3 font-semibold text-black">{{ u.full_name }}</td>
+                  <td class="px-4 py-3 text-neutral-600">{{ u.email }}</td>
+                  <td class="px-4 py-3 font-mono text-xs text-neutral-600">{{ u.phone|default:"—" }}</td>
+                  <td class="px-4 py-3">
+                    {% if u.is_admin %}
+                      <span class="inline-flex items-center rounded-md bg-red-50 px-2 py-0.5 text-xs font-semibold text-[#C2272C]">Admin</span>
+                    {% else %}
+                      <span class="text-xs font-medium text-neutral-600">Client</span>
+                    {% endif %}
+                  </td>
+                  <td class="px-4 py-3 text-right text-xs tabular-nums text-neutral-500">{{ u.date_joined|date:"d/m/Y" }}</td>
+                  <td class="px-4 py-3 text-right">
+                    <form method="post" action="{% url 'admin_user_toggle' u.pk %}">
+                      {% csrf_token %}
+                      <button
+                        type="submit"
+                        {% if request.user.pk == u.pk %}disabled{% endif %}
+                        class="cursor-pointer rounded-md border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        {% if u.is_admin %}Retirer Admin{% else %}Passer Admin{% endif %}
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+      </div>
+    {% endif %}
+  </main>
+</div>
+
+<!-- Product Add/Edit Modal -->
+<div id="product-modal" role="dialog" aria-modal="true" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4">
+  <div class="w-full max-w-lg rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl">
+    <div class="flex items-center justify-between">
+      <h2 id="product-modal-title" class="text-lg font-bold text-black">Ajouter un produit</h2>
+      <button type="button" id="close-product-modal" class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100">&times;</button>
+    </div>
+    <form method="post" action="{% url 'admin_product_save' %}" class="mt-5 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" id="modal-product-id" name="product_id" value="" />
+      <div>
+        <label for="modal-prod-name" class="mb-1.5 block text-sm font-medium text-neutral-700">Nom du produit</label>
+        <input id="modal-prod-name" name="name" type="text" required maxlength="59" class="h-11 w-full rounded-lg border border-neutral-300 px-3.5 text-sm text-black outline-none focus:border-[#C2272C]" />
+      </div>
+      <div>
+        <label for="modal-prod-price" class="mb-1.5 block text-sm font-medium text-neutral-700">Prix ($)</label>
+        <input id="modal-prod-price" name="price" type="number" step="0.01" min="0" required class="h-11 w-full rounded-lg border border-neutral-300 px-3.5 text-sm text-black outline-none focus:border-[#C2272C]" />
+      </div>
+      <div>
+        <label for="modal-prod-desc" class="mb-1.5 block text-sm font-medium text-neutral-700">Description</label>
+        <textarea id="modal-prod-desc" name="description" rows="2" maxlength="255" class="w-full rounded-lg border border-neutral-300 p-3 text-sm text-black outline-none focus:border-[#C2272C]"></textarea>
+      </div>
+      <div>
+        <label for="modal-prod-image" class="mb-1.5 block text-sm font-medium text-neutral-700">Image URL</label>
+        <input id="modal-prod-image" name="image_url" type="text" maxlength="255" placeholder="https://... ou /static/assets/..." class="h-11 w-full rounded-lg border border-neutral-300 px-3.5 text-sm text-black outline-none focus:border-[#C2272C]" />
+      </div>
+      <div class="flex items-center justify-end gap-3 pt-2">
+        <button type="button" id="cancel-product-modal" class="h-10 cursor-pointer rounded-lg border border-neutral-300 px-4 text-sm font-medium text-neutral-700 hover:bg-neutral-50">Annuler</button>
+        <button type="submit" class="h-10 cursor-pointer rounded-lg bg-[#C2272C] px-5 text-sm font-semibold text-white hover:bg-[#a62024]">Enregistrer</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const modal = document.getElementById("product-modal");
+    const title = document.getElementById("product-modal-title");
+    const idInput = document.getElementById("modal-product-id");
+    const nameInput = document.getElementById("modal-prod-name");
+    const priceInput = document.getElementById("modal-prod-price");
+    const descInput = document.getElementById("modal-prod-desc");
+    const imgInput = document.getElementById("modal-prod-image");
+
+    function openModal() {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    document.getElementById("open-new-product").addEventListener("click", () => {
+      title.textContent = "Ajouter un produit";
+      idInput.value = "";
+      nameInput.value = "";
+      priceInput.value = "";
+      descInput.value = "";
+      imgInput.value = "";
+      openModal();
+    });
+
+    document.querySelectorAll(".edit-product-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        title.textContent = "Modifier le produit";
+        idInput.value = btn.dataset.id || "";
+        nameInput.value = btn.dataset.name || "";
+        priceInput.value = btn.dataset.price || "";
+        descInput.value = btn.dataset.description || "";
+        imgInput.value = btn.dataset.image || "";
+        openModal();
+      });
+    });
+
+    document.getElementById("close-product-modal").addEventListener("click", closeModal);
+    document.getElementById("cancel-product-modal").addEventListener("click", closeModal);
+  })();
+</script>
+{% endblock %}
