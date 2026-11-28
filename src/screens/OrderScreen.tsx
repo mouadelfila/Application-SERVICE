@@ -93,6 +93,7 @@ export function OrderScreen() {
                 <ProductImage
                   src={product.imageUrl}
                   alt={product.name}
+                  productId={product.id}
                   className="h-20 w-20 shrink-0 rounded-lg object-cover"
                 />
                 <div className="min-w-0">

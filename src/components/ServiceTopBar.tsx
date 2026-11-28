@@ -1,5 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 interface ServiceTopBarProps {
   canNavigateBack: boolean;
@@ -13,7 +14,9 @@ export function ServiceTopBar({
   onLogoutClick,
 }: ServiceTopBarProps) {
   const location = useLocation();
+  const { user } = useAuth();
   const isAdminRoute = location.pathname.startsWith('/admin');
+  const isAdmin = Boolean(user?.isAdmin && user?.role === 'admin');
 
   return (
     <header className="sticky top-0 z-40 w-full bg-[#C2272C] text-white shadow-sm">
@@ -42,19 +45,25 @@ export function ServiceTopBar({
           <Link
             to="/products"
             className={`whitespace-nowrap shrink-0 transition-opacity hover:opacity-100 ${
-              !isAdminRoute ? 'underline underline-offset-4 opacity-100' : 'opacity-85 hover:underline hover:underline-offset-4'
+              !isAdminRoute
+                ? 'underline underline-offset-4 opacity-100'
+                : 'opacity-85 hover:underline hover:underline-offset-4'
             }`}
           >
             Catalogue
           </Link>
-          <Link
-            to="/admin"
-            className={`whitespace-nowrap shrink-0 transition-opacity hover:opacity-100 ${
-              isAdminRoute ? 'underline underline-offset-4 opacity-100' : 'opacity-85 hover:underline hover:underline-offset-4'
-            }`}
-          >
-            Admin
-          </Link>
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className={`whitespace-nowrap shrink-0 transition-opacity hover:opacity-100 ${
+                isAdminRoute
+                  ? 'underline underline-offset-4 opacity-100'
+                  : 'opacity-85 hover:underline hover:underline-offset-4'
+              }`}
+            >
+              Admin
+            </Link>
+          )}
         </nav>
 
         <div className="flex items-center shrink-0">

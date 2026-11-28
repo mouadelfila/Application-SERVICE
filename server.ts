@@ -25,7 +25,11 @@ type OrderStatus = 'Pending' | 'Confirmed' | 'Shipped' | 'Delivered' | 'Refunded
 
 interface TokenPayload {
   email: string;
+  firstName?: string;
+  lastName?: string;
   fullName: string;
+  phone?: string;
+  isAdmin: boolean;
   role: 'user' | 'admin';
   exp: number;
 }
@@ -67,13 +71,27 @@ function mapSupabaseStatus(statusName?: string): OrderStatus {
   return SUPABASE_STATUS_TO_UI[statusName.trim().toLowerCase()] ?? 'Pending';
 }
 
+function nowPgTimestamp(): string {
+  return new Date().toISOString().slice(0, 19);
+}
+
+// Produces a 58-char scrypt hash ("s1$<22-char-salt>$<32-char-hash>") fitting varchar(60)
 function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${hash}`;
+  const salt = crypto.randomBytes(16).toString('base64url');
+  const hash = crypto.scryptSync(password, salt, 24).toString('base64url');
+  return `s1$${salt}$${hash}`;
 }
 
 function verifyPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith('s1$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, keyB64] = parts;
+    const derived = crypto.scryptSync(password, salt, 24);
+    const keyBuf = Buffer.from(keyB64, 'base64url');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  }
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
@@ -164,6 +182,34 @@ async function supabaseRequest<T>(
   }
 }
 
+async function insertWithAutoId<T>(
+  tableName: string,
+  row: Record<string, unknown>,
+): Promise<{ ok: true; data: T[] } | { ok: false; status: number; message: string; hint?: string }> {
+  const direct = await supabaseRequest<T[]>(tableName, {
+    method: 'POST',
+    body: JSON.stringify(row),
+  });
+  if (direct.ok) return direct;
+
+  // If the imported table lacks a SERIAL/IDENTITY default or sequence permission, assign max(id)+1
+  if (
+    direct.message.includes('null value in column "id"') ||
+    direct.message.includes('permission denied for sequence')
+  ) {
+    const maxRes = await supabaseRequest<Array<{ id: number }>>(
+      `${tableName}?select=id&order=id.desc&limit=1`,
+    );
+    const nextId = maxRes.ok && maxRes.data[0] ? Number(maxRes.data[0].id) + 1 : 1;
+    return supabaseRequest<T[]>(tableName, {
+      method: 'POST',
+      body: JSON.stringify({ id: nextId, ...row }),
+    });
+  }
+
+  return direct;
+}
+
 function isSafeImageUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
@@ -171,6 +217,11 @@ function isSafeImageUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function hasUsersIsAdminColumn(): Promise<boolean> {
+  const probe = await supabaseRequest<Array<{ is_admin?: boolean }>>('users?select=is_admin&limit=1');
+  return probe.ok;
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -187,11 +238,22 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   requireAuth(req, res, () => {
-    if (req.auth?.role !== 'admin') {
-      res.status(403).json({ error: 'Accès administrateur requis.' });
-      return;
-    }
-    next();
+    void (async () => {
+      if (req.auth?.role !== 'admin' || !req.auth?.isAdmin) {
+        res.status(403).json({ error: 'Accès administrateur requis.' });
+        return;
+      }
+      if (req.auth.email !== 'admin' && (await hasUsersIsAdminColumn())) {
+        const check = await supabaseRequest<Array<{ is_admin: boolean }>>(
+          `users?select=is_admin&email=eq.${encodeURIComponent(req.auth.email)}&limit=1`,
+        );
+        if (!check.ok || !check.data[0]?.is_admin) {
+          res.status(403).json({ error: 'Accès administrateur révoqué ou non autorisé.' });
+          return;
+        }
+      }
+      next();
+    })();
   });
 }
 
@@ -210,7 +272,10 @@ function verifyAdminPasscode(passcode: string): boolean {
 
 async function createApp() {
   const app = express();
-  app.use(cors());
+  const allowedOrigins = process.env.ALLOWED_ORIGIN
+    ? process.env.ALLOWED_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+    : false;
+  app.use(cors({ origin: allowedOrigins }));
   app.use(express.json());
 
   // Database connection status (cloud-only Supabase)
@@ -226,9 +291,10 @@ async function createApp() {
       return;
     }
 
-    const [schemaProbe, tableProbe] = await Promise.all([
+    const [schemaProbe, tableProbe, hasIsAdminColumn] = await Promise.all([
       supabaseRequest<{ paths?: Record<string, unknown> }>(''),
       supabaseRequest<unknown>('products?select=id&limit=1'),
+      hasUsersIsAdminColumn(),
     ]);
 
     const tableCount = schemaProbe.ok
@@ -242,6 +308,7 @@ async function createApp() {
         connected: true,
         schemaReachable: schemaProbe.ok,
         tableCount,
+        hasIsAdminColumn,
         reason: `Connecté à Supabase REST (${tableCount ?? 31} tables).`,
       });
       return;
@@ -256,36 +323,83 @@ async function createApp() {
       connected: false,
       schemaReachable: schemaProbe.ok,
       tableCount,
+      hasIsAdminColumn,
       hint: errHint,
       reason: `Erreur Supabase : ${errMsg}`,
     });
   });
 
   // Admin status & first-run setup
-  app.get('/api/admin/status', (_req: Request, res: Response) => {
+  app.get('/api/admin/status', async (_req: Request, res: Response) => {
     const hasEnv = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length > 0);
+    const hasIsAdminColumn = await hasUsersIsAdminColumn();
+    let hasDbAdmin = false;
+    if (hasIsAdminColumn) {
+      const dbAdmin = await supabaseRequest<Array<{ id: number }>>(
+        'users?select=id&is_admin=eq.true&limit=1',
+      );
+      hasDbAdmin = dbAdmin.ok && dbAdmin.data.length > 0;
+    }
+
+    const source = hasDbAdmin
+      ? 'db'
+      : hasEnv
+        ? 'env'
+        : claimedAdminPasswordHash
+          ? 'claimed'
+          : 'unclaimed';
+
     res.json({
-      configured: hasEnv || Boolean(claimedAdminPasswordHash),
-      source: hasEnv ? 'env' : claimedAdminPasswordHash ? 'claimed' : 'unclaimed',
+      configured: hasDbAdmin || hasEnv || Boolean(claimedAdminPasswordHash),
+      hasIsAdminColumn,
+      source,
     });
   });
 
-  app.post('/api/admin/setup', (req: Request, res: Response) => {
+  app.post('/api/admin/setup', async (req: Request, res: Response) => {
+    // Reject any authenticated non-admin user trying to claim admin access
+    const authHeader = req.headers.authorization || '';
+    const existingToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const existingAuth = existingToken ? verifyToken(existingToken) : null;
+    if (existingAuth && !existingAuth.isAdmin) {
+      res.status(403).json({ error: 'Accès refusé.' });
+      return;
+    }
+
     const hasEnv = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length > 0);
+    const hasIsAdminColumn = await hasUsersIsAdminColumn();
+    if (hasIsAdminColumn) {
+      const dbAdmin = await supabaseRequest<Array<{ id: number }>>(
+        'users?select=id&is_admin=eq.true&limit=1',
+      );
+      if (dbAdmin.ok && dbAdmin.data.length > 0) {
+        res.status(409).json({
+          error: 'Un administrateur existe déjà en base (is_admin = true). Connectez-vous avec ce compte.',
+        });
+        return;
+      }
+    }
+
     if (hasEnv || claimedAdminPasswordHash) {
       res.status(409).json({ error: 'Le mot de passe administrateur est déjà configuré.' });
       return;
     }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.trim().length < 4) {
-      res.status(400).json({ error: 'Choisissez un mot de passe d’au moins 4 caractères.' });
+    if (password.trim().length < 6) {
+      res.status(400).json({ error: 'Choisissez un mot de passe d’au moins 6 caractères.' });
       return;
     }
     claimedAdminPasswordHash = hashPassword(password);
-    const token = signToken({ email: 'admin', fullName: 'Administrateur', role: 'admin' });
+    const adminUser = {
+      email: 'admin',
+      fullName: 'Administrateur',
+      isAdmin: true,
+      role: 'admin' as const,
+    };
+    const token = signToken(adminUser);
     res.status(201).json({
       token,
-      user: { email: 'admin', fullName: 'Administrateur', role: 'admin' },
+      user: adminUser,
     });
   });
 
@@ -295,25 +409,50 @@ async function createApp() {
       res.status(401).json({ error: 'Mot de passe administrateur incorrect.' });
       return;
     }
-    const token = signToken({ email: 'admin', fullName: 'Administrateur', role: 'admin' });
+    const adminUser = {
+      email: 'admin',
+      fullName: 'Administrateur',
+      isAdmin: true,
+      role: 'admin' as const,
+    };
+    const token = signToken(adminUser);
     res.json({
       token,
-      user: { email: 'admin', fullName: 'Administrateur', role: 'admin' },
+      user: adminUser,
     });
   });
 
   // Cloud-only User Auth routes (Supabase public.users)
   app.post('/api/auth/register', async (req: Request, res: Response) => {
-    const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const rawFirst = typeof req.body?.firstName === 'string' ? req.body.firstName.trim() : '';
+    const rawLast = typeof req.body?.lastName === 'string' ? req.body.lastName.trim() : '';
+    const rawFull = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 78) : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim().slice(0, 26) : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
 
-    if (!email || !password || !fullName) {
-      res.status(400).json({ error: 'Veuillez remplir tous les champs.' });
+    let firstName = rawFirst.slice(0, 30);
+    let lastName = rawLast.slice(0, 44);
+    if ((!firstName || !lastName) && rawFull) {
+      const [part1, ...rest] = rawFull.split(/\s+/);
+      if (!firstName) firstName = (part1 || '').slice(0, 30);
+      if (!lastName) lastName = rest.join(' ').slice(0, 44);
+    }
+
+    if (!firstName || !lastName || !email || !phone || !password) {
+      res.status(400).json({ error: 'Veuillez remplir tous les champs (prénom, nom, email, téléphone, mot de passe).' });
       return;
     }
-    if (email.toLowerCase() === 'admin') {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Veuillez saisir une adresse email valide.' });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: 'Le mot de passe doit contenir au moins 6 caractères.' });
+      return;
+    }
+    if (email === 'admin') {
       res.status(409).json({ error: 'Cet identifiant est réservé.' });
       return;
     }
@@ -330,19 +469,19 @@ async function createApp() {
       return;
     }
 
+    const hasIsAdminColumn = await hasUsersIsAdminColumn();
     const passwordHash = hashPassword(password);
-    const [firstName, ...restName] = fullName.split(/\s+/);
-    const lastName = restName.join(' ') || '-';
+    const timestamp = nowPgTimestamp();
 
-    const inserted = await supabaseRequest<Array<{ id: number; email: string }>>('users', {
-      method: 'POST',
-      body: JSON.stringify({
-        email,
-        first_name: firstName,
-        last_name: lastName,
-        password_hash: passwordHash,
-        phone: phone || null,
-      }),
+    const inserted = await insertWithAutoId<{ id: number; email: string }>('users', {
+      email,
+      first_name: firstName,
+      last_name: lastName,
+      password_hash: passwordHash,
+      phone,
+      created_at: timestamp,
+      updated_at: timestamp,
+      ...(hasIsAdminColumn ? { is_admin: false } : {}),
     });
 
     if (!inserted.ok) {
@@ -354,15 +493,27 @@ async function createApp() {
       return;
     }
 
-    const token = signToken({ email, fullName, role: 'user' });
+    const fullName = `${firstName} ${lastName}`.trim();
+    const userPayload = {
+      id: inserted.data[0]?.id,
+      email,
+      firstName,
+      lastName,
+      fullName,
+      phone,
+      isAdmin: false,
+      role: 'user' as const,
+    };
+    const token = signToken(userPayload);
     res.status(201).json({
       token,
-      user: { email, fullName, role: 'user' },
+      user: userPayload,
     });
   });
 
   app.post('/api/auth/login', async (req: Request, res: Response) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const email =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!email || !password) {
@@ -372,10 +523,16 @@ async function createApp() {
 
     if (email === 'admin') {
       if (verifyAdminPasscode(password)) {
-        const token = signToken({ email: 'admin', fullName: 'Administrateur', role: 'admin' });
+        const adminUser = {
+          email: 'admin',
+          fullName: 'Administrateur',
+          isAdmin: true,
+          role: 'admin' as const,
+        };
+        const token = signToken(adminUser);
         res.json({
           token,
-          user: { email: 'admin', fullName: 'Administrateur', role: 'admin' },
+          user: adminUser,
         });
         return;
       }
@@ -383,14 +540,22 @@ async function createApp() {
       return;
     }
 
+    const hasIsAdminColumn = await hasUsersIsAdminColumn();
+    const selectCols = hasIsAdminColumn
+      ? 'id,email,first_name,last_name,phone,password_hash,is_admin'
+      : 'id,email,first_name,last_name,phone,password_hash';
+
     const sb = await supabaseRequest<
       Array<{
+        id: number;
         email: string;
         first_name: string;
         last_name: string;
+        phone?: string;
         password_hash: string;
+        is_admin?: boolean;
       }>
-    >(`users?email=eq.${encodeURIComponent(email)}&limit=1`);
+    >(`users?select=${selectCols}&email=eq.${encodeURIComponent(email)}&limit=1`);
 
     if (!sb.ok) {
       res.status(sb.status).json({ error: `Erreur Supabase : ${sb.message}` });
@@ -403,13 +568,42 @@ async function createApp() {
       return;
     }
 
+    const isAdmin = hasIsAdminColumn ? row.is_admin === true : false;
+    const role: 'user' | 'admin' = isAdmin ? 'admin' : 'user';
     const fullName = `${row.first_name || ''} ${row.last_name || ''}`.trim() || row.email;
-    const token = signToken({ email: row.email, fullName, role: 'user' });
-    res.json({ token, user: { email: row.email, fullName, role: 'user' } });
+    const userPayload = {
+      id: Number(row.id),
+      email: row.email,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      fullName,
+      phone: row.phone || undefined,
+      isAdmin,
+      role,
+    };
+    const token = signToken(userPayload);
+    res.json({ token, user: userPayload });
   });
 
-  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
-    res.json({ user: req.auth });
+  app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const auth = req.auth!;
+    if (auth.email !== 'admin' && (await hasUsersIsAdminColumn())) {
+      const sb = await supabaseRequest<Array<{ is_admin: boolean }>>(
+        `users?select=is_admin&email=eq.${encodeURIComponent(auth.email)}&limit=1`,
+      );
+      if (sb.ok && sb.data[0]) {
+        const isAdmin = sb.data[0].is_admin === true;
+        res.json({
+          user: {
+            ...auth,
+            isAdmin,
+            role: isAdmin ? 'admin' : 'user',
+          },
+        });
+        return;
+      }
+    }
+    res.json({ user: auth });
   });
 
   // Cloud-only Products CRUD (Supabase public.products + public.product_images)
@@ -455,7 +649,7 @@ async function createApp() {
   });
 
   app.post('/api/products', requireAdmin, async (req: AuthedRequest, res: Response) => {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 59) : '';
     const description =
       typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     const imageUrl = typeof req.body?.imageUrl === 'string' ? req.body.imageUrl.trim() : '';
@@ -469,25 +663,39 @@ async function createApp() {
       res.status(400).json({ error: 'URL d’image invalide (http/https requis).' });
       return;
     }
+    if (imageUrl && imageUrl.length > 38) {
+      res.status(400).json({
+        error: 'URL d’image trop longue (maximum 38 caractères dans Supabase product_images.url).',
+      });
+      return;
+    }
 
-    const slugBase = name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const sku = `SKU-${Date.now().toString(36).toUpperCase()}`;
+    const [brandsRes, catsRes] = await Promise.all([
+      supabaseRequest<Array<{ id: number }>>('brands?select=id&limit=1'),
+      supabaseRequest<Array<{ id: number }>>('categories?select=id&limit=1'),
+    ]);
+    const brandId = brandsRes.ok && brandsRes.data[0] ? brandsRes.data[0].id : 1;
+    const categoryId = catsRes.ok && catsRes.data[0] ? catsRes.data[0].id : 1;
 
-    const sb = await supabaseRequest<
-      Array<{ id: number; name: string; price: number; description: string }>
-    >('products', {
-      method: 'POST',
-      body: JSON.stringify({
-        name,
-        price,
-        description,
-        sku,
-        slug: `${slugBase || 'product'}-${Date.now()}`,
-        is_active: true,
-      }),
+    const suffix = Date.now().toString(36).slice(-6).toUpperCase();
+    const sku = `SKU-${suffix}`.slice(0, 12);
+    const slug = `p-${suffix.toLowerCase()}`.slice(0, 10);
+
+    const sb = await insertWithAutoId<{
+      id: number;
+      name: string;
+      price: number;
+      description: string;
+    }>('products', {
+      name,
+      price,
+      description: (description || 'Nouveau produit').slice(0, 25),
+      sku,
+      slug,
+      brand_id: brandId,
+      category_id: categoryId,
+      is_active: true,
+      created_at: nowPgTimestamp(),
     });
 
     if (!sb.ok || !sb.data[0]) {
@@ -500,14 +708,11 @@ async function createApp() {
 
     const createdRow = sb.data[0];
     if (imageUrl) {
-      await supabaseRequest('product_images', {
-        method: 'POST',
-        body: JSON.stringify({
-          product_id: createdRow.id,
-          url: imageUrl,
-          alt_text: name,
-          sort_order: 0,
-        }),
+      await insertWithAutoId('product_images', {
+        product_id: createdRow.id,
+        url: imageUrl,
+        alt_text: name.slice(0, 15),
+        sort_order: 1,
       });
     }
 
@@ -532,10 +737,10 @@ async function createApp() {
 
     const updates: Partial<ProductRecord> = {};
     if (typeof req.body?.name === 'string' && req.body.name.trim()) {
-      updates.name = req.body.name.trim();
+      updates.name = req.body.name.trim().slice(0, 59);
     }
     if (typeof req.body?.description === 'string') {
-      updates.description = req.body.description.trim();
+      updates.description = req.body.description.trim().slice(0, 25);
     }
     if (req.body?.price !== undefined) {
       const p = Number(req.body.price);
@@ -549,6 +754,12 @@ async function createApp() {
       const trimmedImg = req.body.imageUrl.trim();
       if (trimmedImg && !isSafeImageUrl(trimmedImg)) {
         res.status(400).json({ error: 'URL d’image invalide (http/https requis).' });
+        return;
+      }
+      if (trimmedImg && trimmedImg.length > 38) {
+        res.status(400).json({
+          error: 'URL d’image trop longue (maximum 38 caractères dans Supabase product_images.url).',
+        });
         return;
       }
       updates.imageUrl = trimmedImg;
@@ -582,14 +793,11 @@ async function createApp() {
         },
       );
       if (imgPatch.ok && imgPatch.data.length === 0) {
-        await supabaseRequest('product_images', {
-          method: 'POST',
-          body: JSON.stringify({
-            product_id: id,
-            url: updates.imageUrl,
-            alt_text: sb.data[0].name,
-            sort_order: 0,
-          }),
+        await insertWithAutoId('product_images', {
+          product_id: id,
+          url: updates.imageUrl,
+          alt_text: sb.data[0].name.slice(0, 15),
+          sort_order: 1,
         });
       }
     }
@@ -638,7 +846,7 @@ async function createApp() {
     });
   });
 
-  // Cloud-only Orders routes (Supabase public.orders + order_items + order_statuses + users)
+  // Cloud-only Orders routes (Supabase public.orders + order_items + order_statuses + users + addresses)
   app.get('/api/orders', requireAdmin, async (_req: AuthedRequest, res: Response) => {
     const sb = await supabaseRequest<
       Array<{
@@ -730,31 +938,70 @@ async function createApp() {
 
     const unitPrice = Number(product.price);
     const totalPrice = Number((unitPrice * quantity).toFixed(2));
-    const createdAt = new Date().toISOString();
+    const createdAt = nowPgTimestamp();
 
-    const [statusRes, userRes] = await Promise.all([
+    const [statusRes, shipRes, countryRes, userRes] = await Promise.all([
       supabaseRequest<Array<{ id: number }>>('order_statuses?status_name=eq.pending&limit=1'),
-      req.auth?.email
+      supabaseRequest<Array<{ id: number }>>('shipping_methods?select=id&limit=1'),
+      supabaseRequest<Array<{ id: number }>>('countries?select=id&limit=1'),
+      req.auth?.email && req.auth.email !== 'admin'
         ? supabaseRequest<Array<{ id: number }>>(
             `users?select=id&email=eq.${encodeURIComponent(req.auth.email)}&limit=1`,
           )
-        : Promise.resolve({ ok: false as const, status: 404, message: 'No email' }),
+        : supabaseRequest<Array<{ id: number }>>('users?select=id&limit=1'),
     ]);
 
     const orderStatusId = statusRes.ok && statusRes.data[0] ? statusRes.data[0].id : 3;
+    const shippingMethodId = shipRes.ok && shipRes.data[0] ? shipRes.data[0].id : 1;
+    const countryId = countryRes.ok && countryRes.data[0] ? countryRes.data[0].id : 1;
     const userId = userRes.ok && userRes.data[0] ? userRes.data[0].id : null;
 
-    const sb = await supabaseRequest<Array<{ id: number }>>('orders', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...(userId !== null ? { user_id: userId } : {}),
-        order_status_id: orderStatusId,
-        subtotal: totalPrice,
-        tax_amount: 0,
-        shipping_cost: 0,
-        discount_amount: 0,
-        total: totalPrice,
-      }),
+    if (userId === null) {
+      res.status(400).json({ error: 'Compte utilisateur introuvable dans Supabase.' });
+      return;
+    }
+
+    // Create shipping/billing address for this order
+    const addrRes = await insertWithAutoId<{ id: number }>('addresses', {
+      user_id: userId,
+      street_address: address.slice(0, 101),
+      city: 'Client',
+      state_province: 'NA',
+      postal_code: '00000',
+      country_id: countryId,
+      is_default_billing: false,
+      is_default_shipping: false,
+    });
+
+    let addressId: number | null =
+      addrRes.ok && addrRes.data[0] ? addrRes.data[0].id : null;
+
+    if (addressId === null) {
+      const fallbackAddr = await supabaseRequest<Array<{ id: number }>>(
+        `addresses?select=id&user_id=eq.${userId}&limit=1`,
+      );
+      if (fallbackAddr.ok && fallbackAddr.data[0]) {
+        addressId = fallbackAddr.data[0].id;
+      } else {
+        const anyAddr = await supabaseRequest<Array<{ id: number }>>(
+          'addresses?select=id&limit=1',
+        );
+        addressId = anyAddr.ok && anyAddr.data[0] ? anyAddr.data[0].id : 1;
+      }
+    }
+
+    const sb = await insertWithAutoId<{ id: number }>('orders', {
+      user_id: userId,
+      billing_address_id: addressId,
+      shipping_address_id: addressId,
+      shipping_method_id: shippingMethodId,
+      order_status_id: orderStatusId,
+      subtotal: totalPrice,
+      tax_amount: 0,
+      shipping_cost: 0,
+      discount_amount: 0,
+      total: totalPrice,
+      created_at: createdAt,
     });
 
     if (!sb.ok || !sb.data[0]) {
@@ -765,16 +1012,13 @@ async function createApp() {
       return;
     }
 
-    await supabaseRequest('order_items', {
-      method: 'POST',
-      body: JSON.stringify({
-        order_id: sb.data[0].id,
-        product_id: product.id,
-        quantity,
-        unit_price: unitPrice,
-        discount_amount: 0,
-        tax_amount: 0,
-      }),
+    await insertWithAutoId('order_items', {
+      order_id: sb.data[0].id,
+      product_id: product.id,
+      quantity,
+      unit_price: unitPrice,
+      discount_amount: 0,
+      tax_amount: 0,
     });
 
     res.status(201).json({
@@ -831,15 +1075,22 @@ async function createApp() {
 
   // Cloud-only Users directory (Supabase public.users, never exposing password_hash)
   app.get('/api/users', requireAdmin, async (_req: AuthedRequest, res: Response) => {
+    const hasIsAdminColumn = await hasUsersIsAdminColumn();
+    const selectCols = hasIsAdminColumn
+      ? 'id,email,first_name,last_name,phone,is_admin,created_at'
+      : 'id,email,first_name,last_name,phone,created_at';
+
     const sb = await supabaseRequest<
       Array<{
+        id: number;
         email: string;
         first_name: string;
         last_name: string;
         phone?: string;
+        is_admin?: boolean;
         created_at: string;
       }>
-    >('users?select=email,first_name,last_name,phone,created_at&order=created_at.desc');
+    >(`users?select=${selectCols}&order=created_at.desc`);
 
     if (!sb.ok) {
       res.status(sb.status).json({ error: `Erreur Supabase : ${sb.message}` });
@@ -847,15 +1098,71 @@ async function createApp() {
     }
 
     res.json({
-      users: sb.data.map((u) => ({
-        email: u.email,
-        fullName: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email,
-        phone: u.phone || undefined,
-        role: 'user' as const,
-        createdAt: u.created_at,
-      })),
+      users: sb.data.map((u) => {
+        const isAdmin = hasIsAdminColumn ? u.is_admin === true : false;
+        return {
+          id: Number(u.id),
+          email: u.email,
+          firstName: u.first_name,
+          lastName: u.last_name,
+          fullName: `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email,
+          phone: u.phone || undefined,
+          isAdmin,
+          role: (isAdmin ? 'admin' : 'user') as 'user' | 'admin',
+          createdAt: u.created_at,
+        };
+      }),
+      hasIsAdminColumn,
       source: 'supabase',
     });
+  });
+
+  app.patch('/api/users/:id/admin', requireAdmin, async (req: AuthedRequest, res: Response) => {
+    const id = Number(req.params.id);
+    const isAdmin = req.body?.isAdmin;
+    if (!Number.isInteger(id) || id <= 0 || typeof isAdmin !== 'boolean') {
+      res.status(400).json({ error: 'ID utilisateur ou statut isAdmin invalide.' });
+      return;
+    }
+
+    if (!(await hasUsersIsAdminColumn())) {
+      res.status(400).json({
+        error: 'Colonne is_admin manquante dans Supabase public.users.',
+      });
+      return;
+    }
+
+    const targetRes = await supabaseRequest<Array<{ id: number; email: string }>>(
+      `users?select=id,email&id=eq.${id}&limit=1`,
+    );
+    if (!targetRes.ok || !targetRes.data[0]) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' });
+      return;
+    }
+    if (!isAdmin && targetRes.data[0].email === req.auth?.email) {
+      res.status(400).json({
+        error: 'Vous ne pouvez pas retirer vos propres droits administrateur.',
+      });
+      return;
+    }
+
+    const updated = await supabaseRequest<Array<{ id: number; is_admin: boolean }>>(
+      `users?id=eq.${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ is_admin: isAdmin, updated_at: nowPgTimestamp() }),
+      },
+    );
+
+    if (!updated.ok || !updated.data[0]) {
+      const msg = !updated.ok ? updated.message : 'Mise à jour échouée';
+      res.status(!updated.ok && updated.status >= 400 ? updated.status : 500).json({
+        error: `Erreur Supabase : ${msg}`,
+      });
+      return;
+    }
+
+    res.json({ id, isAdmin: updated.data[0].is_admin === true });
   });
 
   // Frontend serving (Vite dev middleware or built dist/)

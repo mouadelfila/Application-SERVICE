@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Database, Lock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Database,
+  Lock,
+  Pencil,
+  Plus,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ServiceTopBar } from '../components/ServiceTopBar';
 import { ProductImage } from '../components/ProductImage';
 import { useAuth } from '../context/AuthContext';
@@ -13,6 +23,7 @@ import {
   fetchUsers,
   updateOrderStatus,
   updateProduct,
+  updateUserAdminRole,
 } from '../services/api';
 import type { Order, OrderStatus, Product, UserSummary } from '../types/models';
 
@@ -29,13 +40,23 @@ const ORDER_STATUSES: OrderStatus[] = [
 
 export function AdminScreen() {
   const navigate = useNavigate();
-  const { user, token, adminStatus, signInAsAdmin, claimAdminPassword, logout } = useAuth();
+  const {
+    user,
+    token,
+    adminStatus,
+    login,
+    signInAsAdmin,
+    claimAdminPassword,
+    logout,
+  } = useAuth();
   const { products, dbStatus, refreshProducts } = useProducts();
   const { showToast } = useToast();
 
-  const isAdmin = user?.role === 'admin' && Boolean(token);
+  const isAdmin = Boolean(user?.isAdmin && user?.role === 'admin' && token);
+  const isLoggedInNonAdmin = Boolean(user && !user.isAdmin);
 
   // Admin auth gate state
+  const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
@@ -45,6 +66,7 @@ export function AdminScreen() {
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
   const [orders, setOrders] = useState<Order[]>([]);
   const [users, setUsers] = useState<UserSummary[]>([]);
+  const [hasIsAdminColumn, setHasIsAdminColumn] = useState<boolean>(false);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [productQuery, setProductQuery] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | OrderStatus>('All');
@@ -59,7 +81,7 @@ export function AdminScreen() {
   const [isSavingProduct, setIsSavingProduct] = useState(false);
 
   const loadAdminData = useCallback(async () => {
-    if (!token || user?.role !== 'admin') return;
+    if (!token || !user?.isAdmin) return;
     setIsLoadingData(true);
     try {
       const [ordersRes, usersRes] = await Promise.all([
@@ -69,12 +91,13 @@ export function AdminScreen() {
       ]);
       setOrders(ordersRes.orders);
       setUsers(usersRes.users);
+      setHasIsAdminColumn(Boolean(usersRes.hasIsAdminColumn));
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Erreur de chargement admin');
     } finally {
       setIsLoadingData(false);
     }
-  }, [token, user?.role, refreshProducts, showToast]);
+  }, [token, user?.isAdmin, refreshProducts, showToast]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -87,11 +110,34 @@ export function AdminScreen() {
     navigate('/login', { replace: true });
   };
 
+  const handleDbAdminLoginSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (!adminEmail.trim() || !adminPassword) {
+      setAuthError('Saisissez votre email administrateur et mot de passe.');
+      return;
+    }
+    setAuthLoading(true);
+    const res = await login(adminEmail.trim(), adminPassword);
+    setAuthLoading(false);
+    if (!res.ok) {
+      setAuthError(res.error ?? 'Email ou mot de passe incorrect.');
+      return;
+    }
+    if (!res.isAdmin) {
+      logout();
+      setAuthError("Accès refusé : ce compte n'a pas is_admin = true dans Supabase.");
+      return;
+    }
+    showToast('Connecté à l’espace administrateur');
+    setAdminPassword('');
+  };
+
   const handleAdminSetupSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError(null);
-    if (adminPassword.trim().length < 4) {
-      setAuthError('Choisissez un mot de passe d’au moins 4 caractères.');
+    if (adminPassword.trim().length < 6) {
+      setAuthError('Choisissez un mot de passe d’au moins 6 caractères.');
       return;
     }
     if (adminPassword !== confirmPassword) {
@@ -110,7 +156,7 @@ export function AdminScreen() {
     }
   };
 
-  const handleAdminLoginSubmit = async (e: FormEvent) => {
+  const handleAdminPasscodeLoginSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError(null);
     if (!adminPassword) {
@@ -204,10 +250,32 @@ export function AdminScreen() {
     if (!token) return;
     try {
       const { order } = await updateOrderStatus(orderId, nextStatus, token);
-      setOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)));
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: order.status } : o)));
       showToast(`Commande #${order.id} : ${order.status}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Mise à jour impossible');
+    }
+  };
+
+  const handleToggleUserAdmin = async (target: UserSummary) => {
+    if (!token || !target.id) return;
+    try {
+      const nextIsAdmin = !target.isAdmin;
+      await updateUserAdminRole(target.id, nextIsAdmin, token);
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === target.id
+            ? { ...u, isAdmin: nextIsAdmin, role: nextIsAdmin ? 'admin' : 'user' }
+            : u,
+        ),
+      );
+      showToast(
+        nextIsAdmin
+          ? `${target.email} promu administrateur`
+          : `Droits admin retirés pour ${target.email}`,
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Mise à jour du rôle impossible');
     }
   };
 
@@ -232,14 +300,57 @@ export function AdminScreen() {
     [orders],
   );
 
+  // Strict RBAC gate: signed-in non-admin users are denied immediately
+  if (isLoggedInNonAdmin) {
+    return (
+      <div className="min-h-screen bg-neutral-50">
+        <ServiceTopBar
+          canNavigateBack={true}
+          onBackClick={() => navigate('/products')}
+          onLogoutClick={handleLogout}
+        />
+
+        <main className="mx-auto flex max-w-md flex-col items-center px-4 py-12">
+          <div className="w-full rounded-2xl border border-red-200 bg-white p-6 text-center shadow-sm sm:p-8">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-[#C2272C]">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <h1 className="mt-4 text-xl font-bold text-black">Accès refusé (403)</h1>
+            <p className="mt-2 text-sm text-neutral-600">
+              Le compte <span className="font-semibold text-black">{user?.email}</span> ne dispose
+              pas des droits administrateur (<code className="font-mono text-xs">is_admin</code>).
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => navigate('/products', { replace: true })}
+                className="h-11 w-full cursor-pointer rounded-full bg-[#C2272C] text-sm font-semibold text-white transition-colors hover:bg-[#a62024]"
+              >
+                Retour au catalogue
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="h-11 w-full cursor-pointer rounded-full border border-neutral-300 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
+              >
+                Changer de compte
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (!isAdmin) {
-    const needsFirstRunSetup = adminStatus ? !adminStatus.configured : false;
+    const dbAdminReady = Boolean(adminStatus?.hasIsAdminColumn && adminStatus.source === 'db');
+    const needsFirstRunSetup = Boolean(adminStatus && !adminStatus.configured && !dbAdminReady);
 
     return (
       <div className="min-h-screen bg-neutral-50">
         <ServiceTopBar
           canNavigateBack={true}
-          onBackClick={() => navigate(user ? '/products' : '/login')}
+          onBackClick={() => navigate('/login')}
           onLogoutClick={handleLogout}
         />
 
@@ -250,13 +361,29 @@ export function AdminScreen() {
             </div>
 
             <h1 className="mt-4 text-xl font-bold text-black">
-              {needsFirstRunSetup ? 'Configurer l’accès Admin' : 'Connexion Administrateur'}
+              {dbAdminReady
+                ? 'Connexion Administrateur'
+                : needsFirstRunSetup
+                  ? 'Configurer l’accès Admin'
+                  : 'Connexion Administrateur'}
             </h1>
             <p className="mt-1 text-sm text-neutral-600">
-              {needsFirstRunSetup
-                ? 'Définissez le mot de passe administrateur initial pour sécuriser le tableau de bord.'
-                : 'Saisissez votre mot de passe administrateur pour gérer les produits et commandes.'}
+              {dbAdminReady
+                ? 'Connectez-vous avec un compte Supabase ayant is_admin = true.'
+                : needsFirstRunSetup
+                  ? 'Définissez le mot de passe administrateur initial ou ajoutez la colonne is_admin dans Supabase.'
+                  : 'Saisissez le mot de passe administrateur pour accéder à la console.'}
             </p>
+
+            {adminStatus && !adminStatus.hasIsAdminColumn && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <p className="font-semibold">Colonne is_admin absente de public.users</p>
+                <p className="mt-1">Exécutez ce SQL dans Supabase pour vérifier is_admin en base :</p>
+                <pre className="mt-1.5 overflow-x-auto rounded bg-white/80 p-2 font-mono text-[11px] text-neutral-800">
+                  ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+                </pre>
+              </div>
+            )}
 
             {authError && (
               <div
@@ -267,58 +394,106 @@ export function AdminScreen() {
               </div>
             )}
 
-            <form
-              onSubmit={needsFirstRunSetup ? handleAdminSetupSubmit : handleAdminLoginSubmit}
-              className="mt-6 space-y-4"
-            >
-              <div>
-                <label
-                  htmlFor="admin-password"
-                  className="mb-1.5 block text-sm font-medium text-neutral-700"
-                >
-                  Mot de passe administrateur
-                </label>
-                <input
-                  id="admin-password"
-                  type="password"
-                  value={adminPassword}
-                  onChange={(e) => setAdminPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
-                />
-              </div>
-
-              {needsFirstRunSetup && (
+            {dbAdminReady ? (
+              <form onSubmit={handleDbAdminLoginSubmit} className="mt-6 space-y-4">
                 <div>
                   <label
-                    htmlFor="admin-password-confirm"
+                    htmlFor="admin-email"
                     className="mb-1.5 block text-sm font-medium text-neutral-700"
                   >
-                    Confirmer le mot de passe
+                    Email administrateur
                   </label>
                   <input
-                    id="admin-password-confirm"
+                    id="admin-email"
+                    type="email"
+                    required
+                    value={adminEmail}
+                    onChange={(e) => setAdminEmail(e.target.value)}
+                    placeholder="admin@exemple.com"
+                    className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="admin-password"
+                    className="mb-1.5 block text-sm font-medium text-neutral-700"
+                  >
+                    Mot de passe
+                  </label>
+                  <input
+                    id="admin-password"
                     type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
                     placeholder="••••••••"
                     className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
                   />
                 </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="h-12 w-full cursor-pointer rounded-full bg-[#C2272C] text-sm font-semibold text-white transition-colors hover:bg-[#a62024] disabled:opacity-60"
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="h-12 w-full cursor-pointer rounded-full bg-[#C2272C] text-sm font-semibold text-white transition-colors hover:bg-[#a62024] disabled:opacity-60"
+                >
+                  {authLoading ? 'Vérification...' : 'Accéder au panneau Admin'}
+                </button>
+              </form>
+            ) : (
+              <form
+                onSubmit={
+                  needsFirstRunSetup ? handleAdminSetupSubmit : handleAdminPasscodeLoginSubmit
+                }
+                className="mt-6 space-y-4"
               >
-                {authLoading
-                  ? 'Vérification...'
-                  : needsFirstRunSetup
-                    ? 'Activer l’accès Admin'
-                    : 'Accéder au panneau Admin'}
-              </button>
-            </form>
+                <div>
+                  <label
+                    htmlFor="admin-password"
+                    className="mb-1.5 block text-sm font-medium text-neutral-700"
+                  >
+                    Mot de passe administrateur
+                  </label>
+                  <input
+                    id="admin-password"
+                    type="password"
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+                  />
+                </div>
+
+                {needsFirstRunSetup && (
+                  <div>
+                    <label
+                      htmlFor="admin-password-confirm"
+                      className="mb-1.5 block text-sm font-medium text-neutral-700"
+                    >
+                      Confirmer le mot de passe
+                    </label>
+                    <input
+                      id="admin-password-confirm"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="h-12 w-full cursor-pointer rounded-full bg-[#C2272C] text-sm font-semibold text-white transition-colors hover:bg-[#a62024] disabled:opacity-60"
+                >
+                  {authLoading
+                    ? 'Vérification...'
+                    : needsFirstRunSetup
+                      ? 'Activer l’accès Admin'
+                      : 'Accéder au panneau Admin'}
+                </button>
+              </form>
+            )}
           </div>
         </main>
       </div>
@@ -341,7 +516,7 @@ export function AdminScreen() {
             </h1>
             <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-neutral-600">
               <Database className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
-              <span>{dbStatus?.reason ?? 'Base de test active'}</span>
+              <span>{dbStatus?.reason ?? 'Base cloud active'}</span>
               <span aria-hidden="true">·</span>
               <span className="truncate font-mono text-neutral-500">
                 {dbStatus?.supabaseUrl ?? 'https://nffuabmqclkzypcuzrdf.supabase.co/rest/v1'}
@@ -496,6 +671,7 @@ export function AdminScreen() {
                           <ProductImage
                             src={product.imageUrl}
                             alt={product.name}
+                            productId={product.id}
                             className="h-10 w-10 shrink-0 rounded-md object-cover"
                           />
                           <div className="min-w-0">
@@ -596,37 +772,74 @@ export function AdminScreen() {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
-            {users.length === 0 ? (
-              <div className="p-8 text-center text-sm text-neutral-600">
-                Aucun utilisateur enregistré.
+          <div className="space-y-4">
+            {!hasIsAdminColumn && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                <p className="font-semibold">
+                  Activez la colonne is_admin dans Supabase pour gérer les rôles par utilisateur :
+                </p>
+                <pre className="mt-2 overflow-x-auto rounded bg-white/80 p-2.5 font-mono text-[11px] text-neutral-800">
+                  ALTER TABLE public.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
+                </pre>
               </div>
-            ) : (
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
-                    <th className="px-4 py-3">Nom complet</th>
-                    <th className="px-4 py-3">Identifiant / Email</th>
-                    <th className="px-4 py-3">Rôle</th>
-                    <th className="px-4 py-3 text-right">Inscription</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-100">
-                  {users.map((u) => (
-                    <tr key={u.email} className="hover:bg-neutral-50/70">
-                      <td className="px-4 py-3 font-semibold text-black">{u.fullName}</td>
-                      <td className="px-4 py-3 text-neutral-600">{u.email}</td>
-                      <td className="px-4 py-3 text-xs font-medium text-neutral-700">
-                        {u.role === 'admin' ? 'Administrateur' : 'Client'}
-                      </td>
-                      <td className="px-4 py-3 text-right text-xs tabular-nums text-neutral-500">
-                        {new Date(u.createdAt).toLocaleDateString('fr-FR')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             )}
+
+            <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
+              {users.length === 0 ? (
+                <div className="p-8 text-center text-sm text-neutral-600">
+                  Aucun utilisateur enregistré.
+                </div>
+              ) : (
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-neutral-200 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                      <th className="px-4 py-3">Prénom & Nom</th>
+                      <th className="px-4 py-3">Email</th>
+                      <th className="px-4 py-3">Téléphone</th>
+                      <th className="px-4 py-3">isAdmin</th>
+                      <th className="px-4 py-3 text-right">Inscription</th>
+                      {hasIsAdminColumn && <th className="px-4 py-3 text-right">Droits</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100">
+                    {users.map((u) => (
+                      <tr key={u.email} className="hover:bg-neutral-50/70">
+                        <td className="px-4 py-3 font-semibold text-black">{u.fullName}</td>
+                        <td className="px-4 py-3 text-neutral-600">{u.email}</td>
+                        <td className="px-4 py-3 font-mono text-xs text-neutral-600">
+                          {u.phone || '—'}
+                        </td>
+                        <td className="px-4 py-3">
+                          {u.isAdmin ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2 py-0.5 text-xs font-semibold text-[#C2272C]">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              Admin
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-neutral-600">Client</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right text-xs tabular-nums text-neutral-500">
+                          {new Date(u.createdAt).toLocaleDateString('fr-FR')}
+                        </td>
+                        {hasIsAdminColumn && (
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              disabled={!u.id || u.email === user?.email}
+                              onClick={() => void handleToggleUserAdmin(u)}
+                              className="cursor-pointer rounded-md border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {u.isAdmin ? 'Retirer Admin' : 'Passer Admin'}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         )}
       </main>
@@ -666,6 +879,7 @@ export function AdminScreen() {
                   id="prod-name"
                   type="text"
                   required
+                  maxLength={59}
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="Ex: Casque Studio Pro"
@@ -696,16 +910,20 @@ export function AdminScreen() {
               <div>
                 <label
                   htmlFor="prod-desc"
-                  className="mb-1.5 block text-sm font-medium text-neutral-700"
+                  className="mb-1.5 flex items-center justify-between text-sm font-medium text-neutral-700"
                 >
-                  Description
+                  <span>Description</span>
+                  <span className="text-xs font-normal text-neutral-400">
+                    {formDescription.length}/25
+                  </span>
                 </label>
                 <textarea
                   id="prod-desc"
-                  rows={3}
+                  rows={2}
+                  maxLength={25}
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  placeholder="Description détaillée du produit..."
+                  placeholder="Description courte (max 25 car.)"
                   className="w-full rounded-lg border border-neutral-300 p-3 text-sm text-black outline-none focus:border-[#C2272C]"
                 />
               </div>
@@ -713,16 +931,20 @@ export function AdminScreen() {
               <div>
                 <label
                   htmlFor="prod-image"
-                  className="mb-1.5 block text-sm font-medium text-neutral-700"
+                  className="mb-1.5 flex items-center justify-between text-sm font-medium text-neutral-700"
                 >
-                  Image URL
+                  <span>Image URL</span>
+                  <span className="text-xs font-normal text-neutral-400">
+                    {formImageUrl.length}/38
+                  </span>
                 </label>
                 <input
                   id="prod-image"
                   type="url"
+                  maxLength={38}
                   value={formImageUrl}
                   onChange={(e) => setFormImageUrl(e.target.value)}
-                  placeholder="https://..."
+                  placeholder="https://... (max 38 car.)"
                   className="h-11 w-full rounded-lg border border-neutral-300 px-3.5 text-sm text-black outline-none focus:border-[#C2272C]"
                 />
               </div>

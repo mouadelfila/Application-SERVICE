@@ -32,15 +32,24 @@ export interface Order {
 }
 
 export interface AuthUser {
+  id?: number;
   email: string;
+  firstName?: string;
+  lastName?: string;
   fullName: string;
+  phone?: string;
+  isAdmin: boolean;
   role: 'user' | 'admin';
 }
 
 export interface UserSummary {
+  id?: number;
   email: string;
+  firstName?: string;
+  lastName?: string;
   fullName: string;
   phone?: string;
+  isAdmin: boolean;
   role: 'user' | 'admin';
   createdAt: string;
 }
@@ -51,11 +60,13 @@ export interface DbStatus {
   connected: boolean;
   schemaReachable?: boolean;
   tableCount?: number;
+  hasIsAdminColumn?: boolean;
   hint?: string;
   reason: string;
 }
 
 export interface AdminConfigStatus {
   configured: boolean;
-  source: 'env' | 'claimed' | 'unclaimed';
+  hasIsAdminColumn: boolean;
+  source: 'db' | 'env' | 'claimed' | 'unclaimed';
 }

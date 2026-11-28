@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 
 interface ProductImageProps {
   src: string;
   alt: string;
+  productId?: number;
   className?: string;
 }
 
@@ -15,19 +16,41 @@ function isPlaceholderExampleUrl(url: string): boolean {
       parsed.hostname === 'example.com' ||
       parsed.hostname.endsWith('.example.com') ||
       parsed.hostname === 'example.org' ||
-      parsed.hostname.endsWith('.example.org')
+      parsed.hostname.endsWith('.example.org') ||
+      parsed.hostname === 'example.net' ||
+      parsed.hostname.endsWith('.example.net')
     );
   } catch {
     return !url.startsWith('/');
   }
 }
 
-export function ProductImage({ src, alt, className = '' }: ProductImageProps) {
+function buildSeed(productId: number | undefined, src: string, alt: string): string {
+  if (typeof productId === 'number' && Number.isFinite(productId) && productId > 0) {
+    return `service-${productId}`;
+  }
+  const input = `${src}|${alt}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `service-${(h >>> 0).toString(36)}`;
+}
+
+export function ProductImage({ src, alt, productId, className = '' }: ProductImageProps) {
   const [hasError, setHasError] = useState(false);
 
-  const shouldShowFallback = hasError || !src || isPlaceholderExampleUrl(src);
+  const resolvedSrc =
+    src && !isPlaceholderExampleUrl(src)
+      ? src
+      : `https://picsum.photos/seed/${buildSeed(productId, src, alt)}/640/480`;
 
-  if (shouldShowFallback) {
+  useEffect(() => {
+    setHasError(false);
+  }, [resolvedSrc]);
+
+  if (hasError) {
     const initials = alt
       .split(/\s+/)
       .filter(Boolean)
@@ -53,8 +76,10 @@ export function ProductImage({ src, alt, className = '' }: ProductImageProps) {
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
+      loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={className}

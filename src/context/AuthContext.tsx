@@ -20,12 +20,17 @@ interface AuthContextValue {
   token: string | null;
   adminStatus: AdminConfigStatus | null;
   refreshAdminStatus: () => Promise<void>;
-  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  register: (
-    fullName: string,
+  login: (
     email: string,
     password: string,
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; isAdmin?: boolean; error?: string }>;
+  register: (payload: {
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string;
+    password: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   signInAsAdmin: (password: string) => Promise<{ ok: boolean; error?: string }>;
   claimAdminPassword: (password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
@@ -56,25 +61,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const result = await loginWithCredentials(email, password);
       setToken(result.token);
       setUser(result.user);
-      return { ok: true };
+      return { ok: true, isAdmin: Boolean(result.user.isAdmin) };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Email ou mot de passe incorrect';
       return { ok: false, error: message };
     }
   }, []);
 
-  const register = useCallback(async (fullName: string, email: string, password: string) => {
-    try {
-      const result = await registerWithCredentials(fullName, email, password);
-      setToken(result.token);
-      setUser(result.user);
-      return { ok: true };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Erreur: Cet email existe peut-être déjà.';
-      return { ok: false, error: message };
-    }
-  }, []);
+  const register = useCallback(
+    async (payload: {
+      firstName: string;
+      lastName: string;
+      email: string;
+      phone: string;
+      password: string;
+    }) => {
+      try {
+        const result = await registerWithCredentials(payload);
+        setToken(result.token);
+        setUser(result.user);
+        return { ok: true };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Erreur: Cet email existe peut-être déjà.';
+        return { ok: false, error: message };
+      }
+    },
+    [],
+  );
 
   const signInAsAdmin = useCallback(async (password: string) => {
     try {

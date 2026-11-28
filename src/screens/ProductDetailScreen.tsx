@@ -54,6 +54,7 @@ export function ProductDetailScreen() {
               <ProductImage
                 src={product.imageUrl}
                 alt={product.name}
+                productId={product.id}
                 className="h-full w-full object-cover"
               />
             </div>

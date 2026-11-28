@@ -65,14 +65,16 @@ export function loginWithCredentials(
   });
 }
 
-export function registerWithCredentials(
-  fullName: string,
-  email: string,
-  password: string,
-): Promise<{ token: string; user: AuthUser }> {
+export function registerWithCredentials(payload: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  password: string;
+}): Promise<{ token: string; user: AuthUser }> {
   return apiRequest<{ token: string; user: AuthUser }>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ fullName, email, password }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -158,6 +160,27 @@ export function updateOrderStatus(
   );
 }
 
-export function fetchUsers(token: string): Promise<{ users: UserSummary[] }> {
-  return apiRequest<{ users: UserSummary[] }>('/api/users', {}, token);
+export function fetchUsers(
+  token: string,
+): Promise<{ users: UserSummary[]; hasIsAdminColumn?: boolean }> {
+  return apiRequest<{ users: UserSummary[]; hasIsAdminColumn?: boolean }>(
+    '/api/users',
+    {},
+    token,
+  );
+}
+
+export function updateUserAdminRole(
+  id: number,
+  isAdmin: boolean,
+  token: string,
+): Promise<{ id: number; isAdmin: boolean }> {
+  return apiRequest<{ id: number; isAdmin: boolean }>(
+    `/api/users/${id}/admin`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isAdmin }),
+    },
+    token,
+  );
 }

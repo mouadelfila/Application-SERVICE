@@ -1,23 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
 export function LogInScreen() {
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const navigate = useNavigate();
-  const { user, login, adminStatus } = useAuth();
+  const { user, login } = useAuth();
   const { showToast } = useToast();
 
   useEffect(() => {
     if (user) {
-      navigate(user.role === 'admin' ? '/admin' : '/products', { replace: true });
+      navigate(user.isAdmin ? '/admin' : '/products', { replace: true });
     }
   }, [user, navigate]);
 
@@ -25,24 +25,19 @@ export function LogInScreen() {
     e.preventDefault();
     setErrorText(null);
 
-    if (!username.trim() || !password) {
-      const msg = 'Veuillez saisir votre identifiant et mot de passe.';
+    if (!email.trim() || !password) {
+      const msg = 'Veuillez saisir votre email et mot de passe.';
       setErrorText(msg);
       showToast(msg);
       return;
     }
 
-    if (username.trim().toLowerCase() === 'admin' && adminStatus && !adminStatus.configured) {
-      navigate('/admin');
-      return;
-    }
-
     setIsSubmitting(true);
-    const result = await login(username.trim(), password);
+    const result = await login(email.trim(), password);
     setIsSubmitting(false);
 
     if (result.ok) {
-      navigate(username.trim().toLowerCase() === 'admin' ? '/admin' : '/products', {
+      navigate(result.isAdmin ? '/admin' : '/products', {
         replace: true,
       });
     } else {
@@ -78,16 +73,16 @@ export function LogInScreen() {
         <form onSubmit={handleSubmit} className="mt-6 w-full space-y-4">
           <div>
             <label
-              htmlFor="login-username"
+              htmlFor="login-email"
               className="mb-1.5 block text-sm font-medium text-neutral-700"
             >
-              username
+              Email
             </label>
             <input
-              id="login-username"
+              id="login-email"
               type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
               placeholder="email@domain.com"
               autoComplete="username"
               className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
@@ -99,7 +94,7 @@ export function LogInScreen() {
               htmlFor="login-password"
               className="mb-1.5 block text-sm font-medium text-neutral-700"
             >
-              password
+              Mot de passe
             </label>
             <div className="relative">
               <input
@@ -107,7 +102,7 @@ export function LogInScreen() {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="password"
+                placeholder="••••••••"
                 autoComplete="current-password"
                 className="h-12 w-full rounded-lg border border-neutral-300 bg-white pr-11 pl-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
               />
@@ -142,12 +137,6 @@ export function LogInScreen() {
           >
             create your account
           </button>
-          <Link
-            to="/admin"
-            className="mt-1 text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-800 hover:underline"
-          >
-            Accès Espace Admin
-          </Link>
         </div>
       </div>
     </main>

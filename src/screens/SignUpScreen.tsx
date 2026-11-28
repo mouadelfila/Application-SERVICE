@@ -5,8 +5,10 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
 export function SignUpScreen() {
-  const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -20,16 +22,40 @@ export function SignUpScreen() {
     e.preventDefault();
     setErrorText(null);
 
-    if (!username.trim() || !password) {
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    const cleanEmail = email.trim();
+    const cleanPhone = phone.trim();
+
+    if (!cleanFirst || !cleanLast || !cleanEmail || !cleanPhone || !password) {
       const msg = 'Veuillez remplir tous les champs.';
       setErrorText(msg);
       showToast(msg);
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      const msg = 'Veuillez saisir une adresse email valide.';
+      setErrorText(msg);
+      showToast(msg);
+      return;
+    }
+
+    if (password.length < 6) {
+      const msg = 'Le mot de passe doit contenir au moins 6 caractères.';
+      setErrorText(msg);
+      showToast(msg);
+      return;
+    }
+
     setIsSubmitting(true);
-    const resolvedName = fullName.trim() || username.trim();
-    const result = await register(resolvedName, username.trim(), password);
+    const result = await register({
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      email: cleanEmail,
+      phone: cleanPhone,
+      password,
+    });
     setIsSubmitting(false);
 
     if (result.ok) {
@@ -65,38 +91,84 @@ export function SignUpScreen() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 w-full space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="signup-firstname"
+                className="mb-1.5 block text-sm font-medium text-neutral-700"
+              >
+                Prénom
+              </label>
+              <input
+                id="signup-firstname"
+                type="text"
+                required
+                maxLength={30}
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="Prénom"
+                autoComplete="given-name"
+                className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="signup-lastname"
+                className="mb-1.5 block text-sm font-medium text-neutral-700"
+              >
+                Nom
+              </label>
+              <input
+                id="signup-lastname"
+                type="text"
+                required
+                maxLength={44}
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                placeholder="Nom"
+                autoComplete="family-name"
+                className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
+              />
+            </div>
+          </div>
+
           <div>
             <label
-              htmlFor="signup-fullname"
+              htmlFor="signup-email"
               className="mb-1.5 block text-sm font-medium text-neutral-700"
             >
-              full name
+              Email
             </label>
             <input
-              id="signup-fullname"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Nom complet"
-              autoComplete="name"
+              id="signup-email"
+              type="email"
+              required
+              maxLength={78}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="nom@exemple.com"
+              autoComplete="email"
               className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
             />
           </div>
 
           <div>
             <label
-              htmlFor="signup-username"
+              htmlFor="signup-phone"
               className="mb-1.5 block text-sm font-medium text-neutral-700"
             >
-              email / username
+              Téléphone
             </label>
             <input
-              id="signup-username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="email ou identifiant"
-              autoComplete="username"
+              id="signup-phone"
+              type="tel"
+              required
+              maxLength={26}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+212 600 000 000"
+              autoComplete="tel"
               className="h-12 w-full rounded-lg border border-neutral-300 bg-white px-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
             />
           </div>
@@ -106,15 +178,17 @@ export function SignUpScreen() {
               htmlFor="signup-password"
               className="mb-1.5 block text-sm font-medium text-neutral-700"
             >
-              password
+              Mot de passe
             </label>
             <div className="relative">
               <input
                 id="signup-password"
                 type={showPassword ? 'text' : 'password'}
+                required
+                minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="password"
+                placeholder="Minimum 6 caractères"
                 autoComplete="new-password"
                 className="h-12 w-full rounded-lg border border-neutral-300 bg-white pr-11 pl-3.5 text-base text-black outline-none transition-colors focus:border-[#C2272C] focus:ring-1 focus:ring-[#C2272C]"
               />
