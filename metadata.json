@@ -1,0 +1,5 @@
+{
+  "name": "ApplicationService",
+  "description": "E-commerce product catalog and ordering web application rewritten from Android Jetpack Compose to React.",
+  "requestFramePermissions": []
+}
