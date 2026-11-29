@@ -184,3 +184,33 @@ export function updateUserAdminRole(
     token,
   );
 }
+
+export interface ChatApiResponse {
+  reply: string;
+  role: 'user' | 'admin';
+  scriptsExecuted: Array<{ explanation: string; ok: boolean }>;
+  contextTokensUsed: number;
+  maxContextTokens: number;
+}
+
+export function sendChatMessage(
+  message: string,
+  token: string,
+): Promise<ChatApiResponse> {
+  return apiRequest<ChatApiResponse>(
+    '/api/chat',
+    {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    },
+    token,
+  );
+}
+
+export function resetChatSession(token: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(
+    '/api/chat/reset',
+    { method: 'POST' },
+    token,
+  );
+}

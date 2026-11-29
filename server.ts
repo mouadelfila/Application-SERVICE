@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
+import { registerChatRoutes } from './chatAgent.js';
 
 const PORT = 3000;
 const SUPABASE_URL = (
