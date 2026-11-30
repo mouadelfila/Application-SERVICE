@@ -185,32 +185,24 @@ export function updateUserAdminRole(
   );
 }
 
-export interface ChatApiResponse {
-  reply: string;
+export interface ExecuteScriptResponse {
+  ok: boolean;
+  explanation: string;
   role: 'user' | 'admin';
-  scriptsExecuted: Array<{ explanation: string; ok: boolean }>;
-  contextTokensUsed: number;
-  maxContextTokens: number;
+  result: unknown;
 }
 
-export function sendChatMessage(
-  message: string,
+export function executeDbScript(
+  code: string,
+  explanation: string,
   token: string,
-): Promise<ChatApiResponse> {
-  return apiRequest<ChatApiResponse>(
-    '/api/chat',
+): Promise<ExecuteScriptResponse> {
+  return apiRequest<ExecuteScriptResponse>(
+    '/api/execute-script',
     {
       method: 'POST',
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ code, explanation }),
     },
-    token,
-  );
-}
-
-export function resetChatSession(token: string): Promise<{ ok: boolean }> {
-  return apiRequest<{ ok: boolean }>(
-    '/api/chat/reset',
-    { method: 'POST' },
     token,
   );
 }

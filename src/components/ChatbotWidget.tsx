@@ -1,14 +1,29 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+﻿import { useEffect, useRef, useState, type FormEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Database, Loader2, MessageCircle, RotateCcw, Send, ShieldCheck, X } from 'lucide-react';
+import {
+  Cloud,
+  Cpu,
+  Database,
+  Loader2,
+  MessageCircle,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { resetChatSession, sendChatMessage } from '../services/api';
+import {
+  clearIsolatedClientSession,
+  runHybridChatTurn,
+  type InferenceOrigin,
+} from '../services/hybridChatAgent';
 
 interface ChatMessage {
   id: string;
   sender: 'user' | 'assistant' | 'error';
   text: string;
+  inferenceSource?: InferenceOrigin;
   scriptsCount?: number;
 }
 
@@ -135,18 +150,19 @@ export function ChatbotWidget() {
     setIsLoading(true);
 
     try {
-      const res = await sendChatMessage(text, token);
+      const res = await runHybridChatTurn(text, user, token);
       setMessages((prev) => [
         ...prev,
         {
           id: `${Date.now()}-a`,
           sender: 'assistant',
           text: res.reply,
+          inferenceSource: res.inferenceSource,
           scriptsCount: res.scriptsExecuted?.length || 0,
         },
       ]);
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Erreur de communication avec le serveur.';
+      const errMsg = err instanceof Error ? err.message : 'Erreur Firebase AI Logic.';
       setMessages((prev) => [
         ...prev,
         {
@@ -160,14 +176,10 @@ export function ChatbotWidget() {
     }
   };
 
-  const handleReset = async () => {
-    if (!token || isLoading) return;
-    try {
-      await resetChatSession(token);
-      setMessages([]);
-    } catch {
-      // Ignore reset errors
-    }
+  const handleReset = () => {
+    if (isLoading) return;
+    clearIsolatedClientSession(user, token);
+    setMessages([]);
   };
 
   const starterPrompts = isAdmin
@@ -198,11 +210,11 @@ export function ChatbotWidget() {
               </div>
               <div>
                 <h2 className="text-sm font-semibold leading-tight">
-                  {isAdmin ? 'Assistant Admin Analytics' : 'Assistant Shopping'}
+                  {isAdmin ? 'Admin Hybrid AI (Nano + Cloud)' : 'Assistant Shopping'}
                 </h2>
                 {user && (
                   <p className="text-[11px] text-white/80">
-                    Session isolée • {user.email}
+                    {isAdmin ? 'On-Device Nano • Fallback Cloud' : 'Firebase AI Cloud'} • {user.email}
                   </p>
                 )}
               </div>
@@ -212,8 +224,8 @@ export function ChatbotWidget() {
               {user && token && messages.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void handleReset()}
-                  title="Nouvelle conversation (1M tokens)"
+                  onClick={handleReset}
+                  title="Nouvelle conversation"
                   aria-label="Réinitialiser la session"
                   className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/15"
                 >
@@ -243,7 +255,7 @@ export function ChatbotWidget() {
               <>
                 <div className="rounded-2xl border border-neutral-200/70 bg-white p-3.5 text-[13.5px] leading-relaxed text-neutral-800 shadow-2xs">
                   {isAdmin
-                    ? 'Bonjour. Posez vos questions sur les ventes, commandes, stocks ou statistiques clients.'
+                    ? 'Bonjour. Vos requêtes s’exécutent en priorité en local sur Chrome Gemini Nano (avec bascule automatique vers le Cloud).'
                     : 'Bonjour. Je peux vous aider à trouver des produits (prix, matériaux, descriptions) ou suivre vos commandes.'}
                 </div>
 
@@ -274,7 +286,7 @@ export function ChatbotWidget() {
                         msg.sender === 'user'
                           ? 'max-w-[84%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-[#C2272C] px-3.5 py-2.5 text-[13.5px] leading-relaxed text-white shadow-xs'
                           : msg.sender === 'error'
-                            ? 'max-w-[92%] rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-red-700'
+                            ? 'max-w-[92%] break-words rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] leading-relaxed text-red-700'
                             : 'w-full max-w-[96%] rounded-2xl rounded-bl-sm border border-neutral-200/80 bg-white px-3.5 py-3 text-neutral-800 shadow-2xs'
                       }
                     >
@@ -284,12 +296,26 @@ export function ChatbotWidget() {
                         msg.text
                       )}
                     </div>
-                    {msg.sender === 'assistant' && Boolean(msg.scriptsCount) && (
-                      <span className="mt-1 inline-flex items-center gap-1 px-1 text-[11px] text-neutral-400">
-                        <Database className="h-3 w-3" />
-                        {msg.scriptsCount} requête{msg.scriptsCount! > 1 ? 's' : ''} locale
-                        {msg.scriptsCount! > 1 ? 's' : ''} exécutée{msg.scriptsCount! > 1 ? 's' : ''}
-                      </span>
+                    {msg.sender === 'assistant' && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2 px-1 text-[11px] text-neutral-400">
+                        {msg.inferenceSource === 'ON_DEVICE' ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-emerald-600">
+                            <Cpu className="h-3 w-3" />
+                            On-Device (Gemini Nano)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-neutral-500">
+                            <Cloud className="h-3 w-3" />
+                            Cloud (Gemini)
+                          </span>
+                        )}
+                        {Boolean(msg.scriptsCount) && (
+                          <span className="inline-flex items-center gap-1">
+                            <Database className="h-3 w-3" />
+                            {msg.scriptsCount} requête{msg.scriptsCount! > 1 ? 's' : ''} DB
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 ))}
@@ -297,7 +323,9 @@ export function ChatbotWidget() {
                 {isLoading && (
                   <div className="inline-flex items-center gap-2 rounded-2xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs text-neutral-600 shadow-2xs">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2272C]" />
-                    Analyse des données en cours...
+                    {isAdmin
+                      ? 'Inférence hybride (Nano / Cloud) en cours...'
+                      : 'Analyse des données en cours...'}
                   </div>
                 )}
               </>
