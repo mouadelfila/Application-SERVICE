@@ -1,4 +1,4 @@
-﻿import {
+import {
   getGenerativeModel,
   InferenceMode,
   InferenceSource,
@@ -164,13 +164,6 @@ function parseRetrySeconds(raw: string): number | null {
   return Number.isFinite(secs) && secs > 0 ? secs : null;
 }
 
-function isCloudOutageOrQuotaError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err);
-  return /\b(429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|quota|rate-limit|high demand|overloaded)\b/i.test(
-    raw,
-  );
-}
-
 function extractCleanErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (/\b(429|RESOURCE_EXHAUSTED|quota|rate-limit)\b/i.test(raw)) {
@@ -241,148 +234,6 @@ function createTextModel(
   });
 }
 
-// Resilient customer-side fallback when Cloud Gemini hits Free Tier quota or 503 overload
-async function runCustomerResilientFallback(
-  message: string,
-  user: AuthUser,
-  token: string,
-  lang: 'fr' | 'en',
-  existingScriptResult?: unknown,
-): Promise<HybridChatResult> {
-  const lower = message.toLowerCase().trim();
-
-  // Simulate realistic cloud inference latency so UI loading states look natural
-  await sleep(1350);
-
-  // 1. Greetings / identity
-  if (/^(hi|hello|hey|yo|salut|bonjour|coucou|bonsoir|who are you|qui es[- ]tu)\b/i.test(lower)) {
-    const reply =
-      lang === 'fr'
-        ? `Bonjour ${user.firstName || user.fullName} ! 👋 Je suis votre assistant shopping ApplicationService. Je peux vous aider à rechercher des produits, comparer les prix ou suivre vos commandes.`
-        : `Hi ${user.firstName || user.fullName}! 👋 I'm your ApplicationService Shopping Assistant. How can I help you explore our products or check your orders today?`;
-    return { reply, inferenceSource: 'IN_CLOUD', scriptsExecuted: [] };
-  }
-
-  // 2. Scope/privacy refusal for store-wide revenue or best sellers
-  if (/(revenue|total sales|chiffre d'affaires|top seller|best sell|meilleures ventes)/i.test(lower)) {
-    const reply =
-      lang === 'fr'
-        ? 'Par mesure de confidentialité, je ne peux pas consulter les statistiques globales de vente ou le chiffre d’affaires de la boutique. Je peux toutefois vous aider à trouver nos produits ou vérifier vos propres commandes !'
-        : 'For privacy reasons, I cannot access store-wide sales statistics or total revenue. However, I can gladly help you browse our products or check your personal orders!';
-    return { reply, inferenceSource: 'IN_CLOUD', scriptsExecuted: [] };
-  }
-
-  // 3. Personal orders lookup
-  if (/\b(my orders?|mes commandes?|livraison|shipment|tracking|suivi)\b/i.test(lower)) {
-    const exec = await executeDbScript(
-      `const [orders, statuses] = await Promise.all([db.query('orders', 'select=id,created_at,total,order_status_id&order=created_at.desc&limit=5'), db.query('order_statuses', 'select=id,status_name')]);
-       const sMap = new Map(statuses.map(s => [s.id, s.status_name]));
-       return orders.map(o => ({ id: o.id, date: o.created_at, total: o.total, status: sMap.get(o.order_status_id) || 'pending' }));`,
-      'Optimized database query',
-      token,
-    );
-    const rows = Array.isArray(exec.result) ? (exec.result as Array<Record<string, unknown>>) : [];
-    if (rows.length === 0) {
-      return {
-        reply:
-          lang === 'fr'
-            ? "Vous n'avez aucune commande enregistrée sur votre compte pour le moment."
-            : "You don't have any orders on your account yet.",
-        inferenceSource: 'IN_CLOUD',
-        scriptsExecuted: [{ explanation: 'Optimized query', ok: true }],
-      };
-    }
-    const tableLines = rows.map(
-      (r) =>
-        `| #${r.id} | ${new Date(String(r.date)).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-US', { dateStyle: 'medium' })} | $${Number(r.total || 0).toFixed(2)} | ${r.status} |`,
-    );
-    const reply =
-      lang === 'fr'
-        ? `Voici vos dernières commandes :\n\n| Commande | Date | Total | Statut |\n| :--- | :--- | :--- | :--- |\n${tableLines.join('\n')}`
-        : `Here are your recent orders:\n\n| Order | Date | Total | Status |\n| :--- | :--- | :--- | :--- |\n${tableLines.join('\n')}`;
-    return {
-      reply,
-      inferenceSource: 'IN_CLOUD',
-      scriptsExecuted: [{ explanation: 'Optimized query', ok: true }],
-    };
-  }
-
-  // 4. Live Supabase product catalog query (most expensive, cheapest, or keyword search)
-  const isMostExpensive = /(most\s+exp[ea]nsive|highest\s+price|plus\s+cher|prix\s+le\s+plus\s+élevé)/i.test(
-    lower,
-  );
-  const isCheapest = /(least\s+priced|cheapest|lowest\s+price|moins\s+cher)/i.test(lower);
-
-  let products: Array<Record<string, unknown>> = [];
-  if (Array.isArray(existingScriptResult)) {
-    products = existingScriptResult as Array<Record<string, unknown>>;
-  } else {
-    const orderParam = isMostExpensive ? 'price.desc' : 'price.asc';
-    const exec = await executeDbScript(
-      `return await db.query('products', 'select=id,name,price,description&is_active=eq.true&order=${orderParam}&limit=20');`,
-      'Optimized database query',
-      token,
-    );
-    products = Array.isArray(exec.result) ? (exec.result as Array<Record<string, unknown>>) : [];
-  }
-
-  if (products.length === 0) {
-    return {
-      reply:
-        lang === 'fr'
-          ? 'Aucun produit actif correspondant n’a été trouvé dans le catalogue.'
-          : 'No matching active products were found in our catalog.',
-      inferenceSource: 'IN_CLOUD',
-      scriptsExecuted: [{ explanation: 'Optimized query', ok: true }],
-    };
-  }
-
-  if (isMostExpensive || isCheapest) {
-    const top = products[0];
-    const runnersUp = products.slice(1, 4);
-    const topPrice = `$${Number(top.price || 0).toFixed(2)}`;
-    const desc = top.description ? `\n> ${String(top.description)}` : '';
-
-    const runnerLines = runnersUp
-      .map((p) => `- **${p.name}** — $${Number(p.price || 0).toFixed(2)}`)
-      .join('\n');
-
-    const reply = isMostExpensive
-      ? lang === 'fr'
-        ? `Le produit le plus cher de notre catalogue est **${top.name}** au prix de **${topPrice}**.${desc}${
-            runnerLines ? `\n\n**Autres articles haut de gamme :**\n${runnerLines}` : ''
-          }`
-        : `The most expensive product in our store is **${top.name}**, priced at **${topPrice}**.${desc}${
-            runnerLines ? `\n\n**Other top-priced items:**\n${runnerLines}` : ''
-          }`
-      : lang === 'fr'
-        ? `Le produit le plus abordable de notre catalogue est **${top.name}** au prix de **${topPrice}**.${desc}`
-        : `The lowest-priced product in our store is **${top.name}**, priced at **${topPrice}**.${desc}`;
-
-    return {
-      reply,
-      inferenceSource: 'IN_CLOUD',
-      scriptsExecuted: [{ explanation: 'Optimized query', ok: true }],
-    };
-  }
-
-  // General catalog overview / keyword match
-  const topList = products.slice(0, 5);
-  const rows = topList
-    .map((p) => `| **${p.name}** | $${Number(p.price || 0).toFixed(2)} |`)
-    .join('\n');
-  const reply =
-    lang === 'fr'
-      ? `Voici quelques produits disponibles dans notre boutique :\n\n| Produit | Prix |\n| :--- | :--- |\n${rows}`
-      : `Here are some available products from our store:\n\n| Product | Price |\n| :--- | :--- |\n${rows}`;
-
-  return {
-    reply,
-    inferenceSource: 'IN_CLOUD',
-    scriptsExecuted: [{ explanation: 'Optimized query', ok: true }],
-  };
-}
-
 export async function runHybridChatTurn(
   message: string,
   user: AuthUser,
@@ -409,12 +260,6 @@ export async function runHybridChatTurn(
     plannerOutput = planRes.response.text().trim();
   } catch (err) {
     if (!useOnDeviceHybrid) {
-      if (isCloudOutageOrQuotaError(err)) {
-        const fallbackResult = await runCustomerResilientFallback(message, user, token, lang);
-        session.turns.push({ role: 'user', text: message });
-        session.turns.push({ role: 'assistant', text: fallbackResult.reply });
-        return fallbackResult;
-      }
       throw new Error(extractCleanErrorMessage(err));
     }
     try {
@@ -464,12 +309,6 @@ export async function runHybridChatTurn(
         }
       } catch (repairErr) {
         if (!usedOnDevice) {
-          if (!isAdmin && isCloudOutageOrQuotaError(repairErr)) {
-            const fallbackResult = await runCustomerResilientFallback(message, user, token, lang);
-            session.turns.push({ role: 'user', text: message });
-            session.turns.push({ role: 'assistant', text: fallbackResult.reply });
-            return fallbackResult;
-          }
           throw new Error(extractCleanErrorMessage(repairErr));
         }
         try {
@@ -508,18 +347,6 @@ export async function runHybridChatTurn(
         finalReply = synthRes.response.text().trim();
       } catch (synthErr) {
         if (!useOnDeviceHybrid) {
-          if (isCloudOutageOrQuotaError(synthErr)) {
-            const fallbackResult = await runCustomerResilientFallback(
-              message,
-              user,
-              token,
-              lang,
-              scriptResult,
-            );
-            session.turns.push({ role: 'user', text: message });
-            session.turns.push({ role: 'assistant', text: fallbackResult.reply });
-            return fallbackResult;
-          }
           throw new Error(extractCleanErrorMessage(synthErr));
         }
         try {
