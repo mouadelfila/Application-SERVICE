@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -1492,6 +1492,8 @@ async function createApp() {
 
     res.json({ id, isAdmin: updated.data[0].is_admin === true });
   });
+
+  registerChatRoutes(app, { requireAuth, supabaseRequest, useFallback: USE_FALLBACK, getFallbackSnapshot: () => ({ products: fallbackProducts, orders: fallbackOrders, users: fallbackUsers as unknown as Array<Record<string, unknown>> }) });
 
   // Frontend serving (Vite dev middleware or built dist/)
   if (process.env.NODE_ENV !== 'production') {
