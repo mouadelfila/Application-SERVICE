@@ -2,11 +2,7 @@
 
 A full-stack e-commerce web application (**React + TypeScript + Tailwind CSS + Express**) connected to **Supabase REST**, rewritten from the original Android Jetpack Compose `Application-SERVICE` repository.
 
-> **Important Note About Android Studio vs. Node.js**  
-> This project was rewritten from Android (Kotlin/Gradle) into a **Node.js + React web application**. Because it no longer contains Gradle/Kotlin Android source files, you run it using **Node.js and npm** (either from your system terminal, VS Code, or the built-in terminal inside Android Studio).  
-> If you want to preview or ship it as an Android app on a phone/emulator, see the [Running Inside Android Studio (WebView / Emulator)](#running-inside-android-studio-webview--emulator) section below—your Supabase API key still stays safely on the Node.js server, never inside the Android APK.
 
----
 
 ## 1. Prerequisites
 
